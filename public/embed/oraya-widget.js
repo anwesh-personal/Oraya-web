@@ -400,15 +400,18 @@
             /* ── Messages ───────────────────────────────────────── */
 
             .ow-messages {
-                flex: 1;
+                flex: 1 1 0;
+                min-height: 0;
                 overflow-y: auto;
+                overflow-x: hidden;
                 padding: 16px;
                 display: flex;
                 flex-direction: column;
                 gap: 12px;
-                scroll-behavior: smooth;
+                overscroll-behavior: contain;
+                -webkit-overflow-scrolling: touch;
             }
-            .ow-messages::-webkit-scrollbar { width: 5px; }
+            .ow-messages::-webkit-scrollbar { width: 8px; }
             .ow-messages::-webkit-scrollbar-track { background: transparent; }
             .ow-messages::-webkit-scrollbar-thumb {
                 background: var(--ow-border);
@@ -1126,6 +1129,15 @@
             close.addEventListener("click", function () { self.toggle(false); });
         }
 
+        // Message list is the scrollport. Remember if the reader has moved up.
+        var messages = root.getElementById("ow-messages");
+        if (messages) {
+            messages.addEventListener("scroll", function () {
+                var distance = messages.scrollHeight - messages.scrollTop - messages.clientHeight;
+                self._stickToBottom = distance < 48;
+            });
+        }
+
         // Send button
         var send = root.getElementById("ow-send");
         if (send) {
@@ -1536,13 +1548,12 @@
         }
     };
 
-    OrayaWidget.prototype.scrollToBottom = function () {
+    OrayaWidget.prototype.scrollToBottom = function (force) {
         var container = this.shadow.getElementById("ow-messages");
-        if (container) {
-            requestAnimationFrame(function () {
-                container.scrollTop = container.scrollHeight;
-            });
-        }
+        if (!container) return;
+        var distance = container.scrollHeight - container.scrollTop - container.clientHeight;
+        if (!force && this._stickToBottom === false && distance > 48) return;
+        container.scrollTop = container.scrollHeight;
     };
 
     OrayaWidget.prototype.sendMessage = function () {
@@ -1557,6 +1568,7 @@
         // Clear input
         input.value = "";
         input.style.height = "auto";
+        this._stickToBottom = true;
 
         // Remove welcome message on first send
         var welcome = this.shadow.querySelector(".ow-welcome");
