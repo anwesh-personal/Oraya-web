@@ -1716,7 +1716,9 @@
                                 if (data.citations) citations = data.citations;
                             }
                             if (data.error) {
-                                contentEl.innerHTML = mdToHtml(fullText || "Stream interrupted.");
+                                var errText = typeof data.error === "string" ? data.error : "The provider returned an error.";
+                                contentEl.textContent = fullText ? (fullText + "\n" + errText) : errText;
+                                fullText = contentEl.textContent;
                             }
                         } catch (e) { /* skip */ }
                     }

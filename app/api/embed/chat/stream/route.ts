@@ -212,6 +212,7 @@ export async function POST(request: NextRequest) {
                     controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
                 };
 
+                const failures: string[] = [];
                 let upRes: Response | null = null;
                 for (let i = 0; i < plan.candidates.length; i++) {
                     const next = plan.candidates[i];
@@ -222,13 +223,14 @@ export async function POST(request: NextRequest) {
                         providerName = next.provider;
                         break;
                     }
+                    failures.push(`${next.provider}: ${attempt.detail}`);
                     if (i < plan.candidates.length - 1) {
                         send({ notice: RETRY_NOTICE });
                     }
                 }
 
                 if (!upRes?.body) {
-                    send({ error: "Every provider failed." });
+                    send({ error: failures.join(" | ") || "Every provider failed." });
                     controller.close();
                     return;
                 }
