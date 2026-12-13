@@ -399,26 +399,29 @@
 
             /* ── Messages ───────────────────────────────────────── */
 
-            .ow-messages {
+            .ow-scroll {
                 flex: 1 1 0;
                 min-height: 0;
-                overflow-y: auto;
                 overflow-x: hidden;
-                padding: 16px;
-                display: flex;
-                flex-direction: column;
-                gap: 12px;
+                overflow-y: scroll;
                 overscroll-behavior: contain;
                 -webkit-overflow-scrolling: touch;
             }
-            .ow-messages::-webkit-scrollbar { width: 8px; }
-            .ow-messages::-webkit-scrollbar-track { background: transparent; }
-            .ow-messages::-webkit-scrollbar-thumb {
+            .ow-scroll::-webkit-scrollbar { width: 10px; }
+            .ow-scroll::-webkit-scrollbar-track { background: transparent; }
+            .ow-scroll::-webkit-scrollbar-thumb {
                 background: var(--ow-border);
                 border-radius: 10px;
             }
+            .ow-messages {
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+                padding: 16px;
+            }
 
             .ow-msg {
+                flex-shrink: 0;
                 max-width: 82%;
                 padding: 10px 14px;
                 border-radius: 14px;
@@ -995,13 +998,12 @@
             qrHtml += '</div>';
         }
 
-        return '<div class="ow-messages" id="ow-messages">'
+        return '<div class="ow-scroll" id="ow-scroll"><div class="ow-messages" id="ow-messages">'
             + '<div class="ow-welcome">'
             +   '<div class="ow-welcome-emoji">' + esc(cfg.agentEmoji || "🤖") + '</div>'
             +   '<div class="ow-welcome-text">' + esc(cfg.welcomeMessage || "Hi! How can I help you today?") + '</div>'
             +   qrHtml
-            + '</div>'
-            + '</div>';
+            + '</div></div></div>';
     }
 
     function buildInputHTML(cfg) {
@@ -1130,10 +1132,10 @@
         }
 
         // Message list is the scrollport. Remember if the reader has moved up.
-        var messages = root.getElementById("ow-messages");
-        if (messages) {
-            messages.addEventListener("scroll", function () {
-                var distance = messages.scrollHeight - messages.scrollTop - messages.clientHeight;
+        var scroller = root.getElementById("ow-scroll");
+        if (scroller) {
+            scroller.addEventListener("scroll", function () {
+                var distance = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
                 self._stickToBottom = distance < 48;
             });
         }
@@ -1549,7 +1551,7 @@
     };
 
     OrayaWidget.prototype.scrollToBottom = function (force) {
-        var container = this.shadow.getElementById("ow-messages");
+        var container = this.shadow.getElementById("ow-scroll");
         if (!container) return;
         var distance = container.scrollHeight - container.scrollTop - container.clientHeight;
         if (!force && this._stickToBottom === false && distance > 48) return;
