@@ -154,11 +154,17 @@ export function parseBlockingResponse(
     data: any,
 ): { content: string; totalTokens: number } {
     switch (provider) {
-        case "anthropic":
+        case "anthropic": {
+            const blocks = Array.isArray(data.content) ? data.content : [];
+            const content = blocks
+                .map((block: any) => (typeof block?.text === "string" ? block.text : ""))
+                .filter(Boolean)
+                .join("");
             return {
-                content: data.content?.[0]?.text || "",
+                content,
                 totalTokens: (data.usage?.input_tokens || 0) + (data.usage?.output_tokens || 0),
             };
+        }
         case "google":
             return {
                 content: data.candidates?.[0]?.content?.parts?.[0]?.text || "",

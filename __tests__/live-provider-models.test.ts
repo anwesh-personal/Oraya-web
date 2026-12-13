@@ -16,7 +16,7 @@ import {
     providerSaveDecision,
 } from "../lib/members/live-provider-models";
 import { resolveInferencePlan, InferenceError } from "../lib/agent-runtime/inference";
-import { buildUpstreamRequest } from "../lib/agent-runtime/providers";
+import { buildUpstreamRequest, parseBlockingResponse } from "../lib/agent-runtime/providers";
 
 const FIXTURE = [
     { id: "fixture-model-a", name: "Fixture A" },
@@ -222,6 +222,14 @@ describe("widget uses the saved model", () => {
         assert.equal(req.body.temperature, undefined);
         assert.equal(req.url, "https://api.anthropic.com/v1/messages");
         assert.equal(req.headers["anthropic-version"], ANTHROPIC_API_VERSION);
+        const parsed = parseBlockingResponse("anthropic", {
+            content: [
+                { type: "thinking", thinking: "skip" },
+                { type: "text", text: "Correctness, Security, Performance, Maintainability, Style" },
+            ],
+            usage: { input_tokens: 3, output_tokens: 4 },
+        });
+        assert.equal(parsed.content, "Correctness, Security, Performance, Maintainability, Style");
     });
 
     it("refuses when the provider has no saved model", async () => {
