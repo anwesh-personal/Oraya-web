@@ -13,6 +13,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { jwtVerify } from "jose";
 import { ANTHROPIC_API_VERSION } from "@/lib/members/live-provider-models";
 
 export const runtime = "edge";

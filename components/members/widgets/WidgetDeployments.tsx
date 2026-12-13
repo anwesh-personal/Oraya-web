@@ -71,6 +71,7 @@ export function WidgetDeployments({ widgets: initialWidgets, availableAgents }: 
     const [embedWidget, setEmbedWidget] = useState<WidgetDeployment | null>(null);
     const [copiedId, setCopiedId] = useState<string | null>(null);
     const [deletingId, setDeletingId] = useState<string | null>(null);
+    const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
     const router = useRouter();
 
     // Filter
@@ -108,6 +109,19 @@ export function WidgetDeployments({ widgets: initialWidgets, availableAgents }: 
         }
         setDeletingId(null);
     }, []);
+
+    const duplicateWidget = useCallback(async (id: string) => {
+        setDuplicatingId(id);
+        const res = await fetch("/api/members/widgets", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ duplicate_of: id }),
+        });
+        setDuplicatingId(null);
+        if (!res.ok) return;
+        const { widget } = await res.json();
+        router.push(`/dashboard/widgets/${widget.id}`);
+    }, [router]);
 
     // On create success
     const handleCreated = useCallback((widget: WidgetDeployment) => {
@@ -259,6 +273,14 @@ export function WidgetDeployments({ widgets: initialWidgets, availableAgents }: 
                                             title="Get Embed Code"
                                         >
                                             <Code2 className="w-4 h-4 text-[var(--primary)]" />
+                                        </button>
+                                        <button
+                                            onClick={() => duplicateWidget(widget.id)}
+                                            disabled={duplicatingId === widget.id}
+                                            className="p-2 rounded-lg transition-colors hover:bg-[var(--surface-200)]"
+                                            title="Duplicate"
+                                        >
+                                            <Copy className="w-4 h-4 text-[var(--primary)]" />
                                         </button>
                                         <button
                                             onClick={() => toggleActive(widget)}

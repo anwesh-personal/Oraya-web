@@ -5,6 +5,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { duplicateWidgetRow } from "@/lib/members/widget-duplicate";
 
 export const dynamic = "force-dynamic";
 
@@ -52,6 +53,40 @@ export async function POST(request: NextRequest) {
         }
 
         const body = await request.json();
+        if (body.duplicate_of) {
+            const { data: source, error: sourceError } = await (supabase as any)
+                .from("widget_deployments")
+                .select("*")
+                .eq("id", body.duplicate_of)
+                .eq("user_id", user.id)
+                .single();
+            if (sourceError || !source) {
+                return NextResponse.json({ error: "Widget not found" }, { status: 404 });
+            }
+            const { data: apiKey } = await (supabase.rpc as any)("generate_widget_api_key");
+            const { data: secretKey } = await (supabase.rpc as any)("generate_widget_secret_key");
+            if (!apiKey || !secretKey) {
+                return NextResponse.json({ error: "Could not create a new widget key" }, { status: 500 });
+            }
+            const copyName = typeof body.name === "string" && body.name.trim()
+                ? body.name.trim()
+                : `Copy of ${source.name}`;
+            const { data: widget, error } = await (supabase as any)
+                .from("widget_deployments")
+                .insert(duplicateWidgetRow(source, { apiKey, secretKey }, copyName))
+                .select(`
+                    *,
+                    agent_templates:template_id (
+                        id, name, emoji, tagline, category, icon_url
+                    )
+                `)
+                .single();
+            if (error) {
+                return NextResponse.json({ error: error.message }, { status: 500 });
+            }
+            return NextResponse.json({ widget }, { status: 201 });
+        }
+
         const { template_id, name, widget_type, persistence_mode } = body;
 
         if (!template_id || !name) {
