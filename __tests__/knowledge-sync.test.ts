@@ -5,8 +5,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "crypto";
+import { readFileSync } from "fs";
 import { planKnowledgeSync, runKnowledgeSync } from "../lib/knowledge/sync-cursor";
 import { isEmbedderModel, SOVEREIGN_EMBED_MODEL } from "../lib/knowledge/sync-embedder";
+import { KNOWLEDGE_SYNC_JOB } from "../lib/knowledge/sync-schedule";
 
 function sha(text: string): string {
     return createHash("sha256").update(text, "utf8").digest("hex");
@@ -148,5 +150,21 @@ describe("runKnowledgeSync", () => {
         assert.equal(ran.files["notes/gone.md"], undefined);
         assert.equal(db.tables.kb_sources.find((row) => row.id === "src-old"), undefined);
         assert.equal(ran.results.some((row) => row.action === "removed" && row.path === "notes/gone.md"), true);
+    });
+});
+
+describe("knowledge sync schedule", () => {
+    it("fires at 09:30 Asia/Kolkata by POSTing the sync route", () => {
+        assert.equal(KNOWLEDGE_SYNC_JOB.localTime, "09:30");
+        assert.equal(KNOWLEDGE_SYNC_JOB.timezone, "Asia/Kolkata");
+        assert.equal(KNOWLEDGE_SYNC_JOB.cron, "0 4 * * *");
+        assert.equal(KNOWLEDGE_SYNC_JOB.method, "POST");
+        assert.equal(KNOWLEDGE_SYNC_JOB.path, "/api/internal/knowledge/sync");
+        assert.equal(KNOWLEDGE_SYNC_JOB.authorization, "Bearer KNOWLEDGE_SYNC_SECRET");
+        const vercel = JSON.parse(readFileSync("vercel.json", "utf8"));
+        assert.deepEqual(vercel.crons, [{
+            path: KNOWLEDGE_SYNC_JOB.schedulePath,
+            schedule: KNOWLEDGE_SYNC_JOB.cron,
+        }]);
     });
 });
