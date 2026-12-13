@@ -219,6 +219,7 @@ describe("widget uses the saved model", () => {
         });
         assert.equal(req.body.model, "fixture-model-b");
         assert.equal(req.url, "https://api.anthropic.com/v1/messages");
+        assert.equal(req.headers["anthropic-version"], ANTHROPIC_API_VERSION);
     });
 
     it("refuses when the provider has no saved model", async () => {

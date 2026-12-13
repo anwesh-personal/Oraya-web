@@ -13,7 +13,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { jwtVerify } from "jose";
+import { ANTHROPIC_API_VERSION } from "@/lib/members/live-provider-models";
 
 export const runtime = "edge";
 
@@ -67,7 +67,7 @@ function buildProviderRequest(
                 headers: {
                     ...baseHeaders,
                     "x-api-key": apiKey,
-                    "anthropic-version": "2024-10-22",
+                    "anthropic-version": ANTHROPIC_API_VERSION,
                 },
                 body: JSON.stringify(requestBody),
             };

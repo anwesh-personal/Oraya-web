@@ -1693,7 +1693,10 @@
             if (sendBtn) sendBtn.disabled = false;
 
             if (data.error) {
-                self.addMessage("assistant", "Sorry, something went wrong.");
+                var detail = data.message || data.error;
+                self.addMessage("assistant", typeof detail === "string" && detail
+                    ? detail
+                    : "The assistant could not answer.");
                 return;
             }
             if (data.session_id) setSessionId(data.session_id);

@@ -84,8 +84,11 @@ export async function POST(request: NextRequest) {
             });
 
         if (uploadErr) {
-            console.error("[embed/upload] Storage error:", uploadErr);
-            return NextResponse.json({ error: "Upload failed" }, { status: 500, headers: cors });
+            console.error("[embed/upload] Storage error:", uploadErr.message);
+            return NextResponse.json(
+                { error: uploadErr.message || "Upload failed" },
+                { status: 500, headers: cors },
+            );
         }
 
         // Get public URL

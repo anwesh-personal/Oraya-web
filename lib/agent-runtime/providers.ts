@@ -11,6 +11,7 @@
 // ============================================================================
 
 import type { ChatMessage } from "./types";
+import { ANTHROPIC_API_VERSION } from "@/lib/members/live-provider-models";
 
 // ─── Canonical provider protocol endpoints ───────────────────────────────────
 // These are NOT fallback hosts and NOT config defaults. Each is the fixed,
@@ -62,7 +63,7 @@ export function buildUpstreamRequest(opts: BuildUpstreamOpts): UpstreamRequest {
         case "anthropic":
             url = ANTHROPIC_MESSAGES_URL;
             headers["x-api-key"] = apiKey;
-            headers["anthropic-version"] = "2024-10-22";
+            headers["anthropic-version"] = ANTHROPIC_API_VERSION;
             body = {
                 model,
                 messages: messages.filter((m) => m.role !== "system"),
