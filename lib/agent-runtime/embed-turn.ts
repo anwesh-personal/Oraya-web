@@ -23,8 +23,10 @@ export async function prepareEmbedTurn(input: {
     gateway: GatewayConfig | null;
 }): Promise<EmbedTurnResult> {
     const { supabase, widget, history, userMessage, memoryContext, gateway } = input;
-    const install = await loadTemplateInstall(supabase, widget?.template_id);
-    const approvedQa = await loadApprovedDeploymentQa(supabase, widget.user_id, widget.id);
+    const [install, approvedQa] = await Promise.all([
+        loadTemplateInstall(supabase, widget?.template_id),
+        loadApprovedDeploymentQa(supabase, widget.user_id, widget.id),
+    ]);
     const rag = await retrieveContext({
         supabase,
         gateway,

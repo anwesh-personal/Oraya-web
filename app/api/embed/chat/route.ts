@@ -263,70 +263,61 @@ export async function POST(request: NextRequest) {
         const history: any[] = session.messages || [];
         const userMessage = message.trim();
 
-        // ── Identity resolution (best-effort; skipped on ephemeral/absent tables) ──
-        let identity: ResolvedIdentity | null = null;
-        if (widget.persistence_mode !== "ephemeral") {
-            identity = await resolveIdentity({
+        const identityPromise = widget.persistence_mode === "ephemeral"
+            ? Promise.resolve(null)
+            : resolveIdentity({
                 supabase,
                 widget,
                 visitorId: visitor_id,
                 session: { id: session.id },
                 gateData: gate_data || null,
             });
-        }
 
-        // ── Per-widget embedder gateway (resolved from THIS widget's provider ──
-        // ── config; NO global env, NO hardcoded host/key/model). Null → OFF.   ──
-        const gateway = await resolveWidgetGateway({ supabase, widget });
-
-        // ── Visitor memory, then the installed template plus this deployment ──
-        let memoryContext: string | null = null;
-        if (identity) {
-            const recalled = await recallMemory({
-                supabase,
-                gateway,
-                userId: widget.user_id,
-                endUserId: identity.endUserId,
-                deploymentId: widget.id,
-                query: userMessage,
-            });
-            memoryContext = recalled.context;
-        }
-
+        let identity: ResolvedIdentity | null = null;
+        let gateway;
+        let plan;
         let prepared;
         try {
+            const [resolvedIdentity, resolvedGateway, resolvedPlan] = await Promise.all([
+                identityPromise,
+                resolveWidgetGateway({ supabase, widget }),
+                resolveInferencePlan({ supabase, widget }),
+            ]);
+            identity = resolvedIdentity;
+            gateway = resolvedGateway;
+            plan = resolvedPlan;
+            const recalled = identity
+                ? await recallMemory({
+                    supabase,
+                    gateway,
+                    userId: widget.user_id,
+                    endUserId: identity.endUserId,
+                    deploymentId: widget.id,
+                    query: userMessage,
+                })
+                : null;
             prepared = await prepareEmbedTurn({
                 supabase,
                 widget,
                 history,
                 userMessage,
-                memoryContext,
+                memoryContext: recalled?.context ?? null,
                 gateway,
             });
         } catch (err: any) {
             if (err instanceof TemplateMissingError) {
                 return NextResponse.json({ error: err.message }, { status: 409, headers: cors });
             }
-            const message = err instanceof Error ? err.message : "Embed prompt failed";
-            return NextResponse.json({ error: message }, { status: 503, headers: cors });
+            if (err instanceof InferenceError) {
+                return NextResponse.json(
+                    { error: err.code, message: err.message },
+                    { status: err.status, headers: cors },
+                );
+            }
+            const messageText = err instanceof Error ? err.message : "Embed prompt failed";
+            return NextResponse.json({ error: messageText }, { status: 503, headers: cors });
         }
         const { messages, rag } = prepared;
-
-        // ─── Inference (BYOK → managed → sovereign gateway) ─────────────
-        let plan;
-        try {
-            plan = await resolveInferencePlan({ supabase, widget });
-        } catch (err: any) {
-            // Fail loud + honest: no model configured (422) or sovereign path
-            // selected but unconfigured (503). Never a silent default model.
-            const status = err instanceof InferenceError ? err.status : 503;
-            const code = err instanceof InferenceError ? err.code : "inference_misconfigured";
-            console.warn("[embed/chat] inference not resolvable:", err?.message);
-            return NextResponse.json(
-                { error: code, message: err?.message || "Inference misconfigured" },
-                { status, headers: cors }
-            );
-        }
 
         let result;
         try {
@@ -354,7 +345,7 @@ export async function POST(request: NextRequest) {
         const cappedMessages = updatedMessages.slice(-(widget.max_history * 2));
 
         if (widget.persistence_mode !== "ephemeral") {
-            await supabase
+            void supabase
                 .from("widget_sessions")
                 .update({
                     messages: cappedMessages,
@@ -365,33 +356,22 @@ export async function POST(request: NextRequest) {
                 .eq("id", session.id);
         }
 
-        // ─── Update widget counters ─────────────────────────────────────
-        try {
-            await supabase
-                .from("widget_deployments")
-                .update({
-                    total_messages: widget.total_messages + 2,
-                    total_tokens_used: widget.total_tokens_used + tokensUsed,
-                    total_conversations: widget.total_conversations + (session.message_count === 0 ? 1 : 0),
-                })
-                .eq("id", widget.id);
-        } catch {
-            console.warn("[embed/chat] Counter update failed for widget:", widget.id);
-        }
+        void supabase
+            .from("widget_deployments")
+            .update({
+                total_messages: widget.total_messages + 2,
+                total_tokens_used: widget.total_tokens_used + tokensUsed,
+                total_conversations: widget.total_conversations + (session.message_count === 0 ? 1 : 0),
+            })
+            .eq("id", widget.id);
 
-        // ─── Deduct tokens from deployer ────────────────────────────────
-        try {
-            await supabase.rpc("deduct_tokens" as any, {
-                p_user_id: widget.user_id,
-                p_amount: tokensUsed,
-                p_reason: "widget_chat",
-            });
-        } catch {
-            console.warn("[embed/chat] Token deduction failed for user:", widget.user_id);
-        }
+        void supabase.rpc("deduct_tokens" as any, {
+            p_user_id: widget.user_id,
+            p_amount: tokensUsed,
+            p_reason: "widget_chat",
+        });
 
-        // ─── AGL-001 local lineage (best-effort; no anchoring) ──────────
-        await emitLineage({
+        void emitLineage({
             supabase,
             userId: widget.user_id,
             deploymentId: widget.id,
@@ -403,9 +383,8 @@ export async function POST(request: NextRequest) {
             source: result.source,
         });
 
-        // ─── Memory write (best-effort, after response is computed) ─────
         if (identity) {
-            await writeMemory({
+            void writeMemory({
                 supabase,
                 gateway,
                 userId: widget.user_id,

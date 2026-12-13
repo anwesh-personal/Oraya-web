@@ -67,7 +67,7 @@ export async function resolveIdentity(input: ResolveIdentityInput): Promise<Reso
             channelIdentityId = existingIdent.id;
             // Opportunistically enrich the person from gate data.
             if (gateData?.email || gateData?.name) {
-                await supabase
+                void supabase
                     .from("end_users")
                     .update({
                         ...(gateData.name ? { display_name: gateData.name } : {}),
@@ -76,7 +76,7 @@ export async function resolveIdentity(input: ResolveIdentityInput): Promise<Reso
                     })
                     .eq("id", endUserId);
             } else {
-                await supabase.from("end_users").update({ last_seen_at: new Date().toISOString() }).eq("id", endUserId);
+                void supabase.from("end_users").update({ last_seen_at: new Date().toISOString() }).eq("id", endUserId);
             }
         } else {
             // 2) Create the person, then the identity.

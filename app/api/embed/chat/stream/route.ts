@@ -144,64 +144,61 @@ export async function POST(request: NextRequest) {
         const history: any[] = session.messages || [];
         const userMessage = message.trim();
 
-        // ── Identity resolution (best-effort) ──
-        let identity: ResolvedIdentity | null = null;
-        if (widget.persistence_mode !== "ephemeral") {
-            identity = await resolveIdentity({
+        const identityPromise = widget.persistence_mode === "ephemeral"
+            ? Promise.resolve(null)
+            : resolveIdentity({
                 supabase,
                 widget,
                 visitorId: visitor_id,
                 session: { id: session.id },
                 gateData: body.gate_data || null,
             });
-        }
 
-        // ── Per-widget embedder gateway (resolved from THIS widget's provider ──
-        // ── config; NO global env, NO hardcoded host/key/model). Null → OFF.   ──
-        const gateway = await resolveWidgetGateway({ supabase, widget });
-
-        let memoryContext: string | null = null;
-        if (identity) {
-            const recalled = await recallMemory({
-                supabase,
-                gateway,
-                userId: widget.user_id,
-                endUserId: identity.endUserId,
-                deploymentId: widget.id,
-                query: userMessage,
-            });
-            memoryContext = recalled.context;
-        }
-
+        let identity: ResolvedIdentity | null = null;
+        let gateway;
+        let plan;
         let prepared;
         try {
+            const [resolvedIdentity, resolvedGateway, resolvedPlan] = await Promise.all([
+                identityPromise,
+                resolveWidgetGateway({ supabase, widget }),
+                resolveInferencePlan({ supabase, widget }),
+            ]);
+            identity = resolvedIdentity;
+            gateway = resolvedGateway;
+            plan = resolvedPlan;
+            const recalled = identity
+                ? await recallMemory({
+                    supabase,
+                    gateway,
+                    userId: widget.user_id,
+                    endUserId: identity.endUserId,
+                    deploymentId: widget.id,
+                    query: userMessage,
+                })
+                : null;
             prepared = await prepareEmbedTurn({
                 supabase,
                 widget,
                 history,
                 userMessage,
-                memoryContext,
+                memoryContext: recalled?.context ?? null,
                 gateway,
             });
         } catch (err: any) {
             if (err instanceof TemplateMissingError) {
                 return NextResponse.json({ error: err.message }, { status: 409, headers: cors });
             }
-            const message = err instanceof Error ? err.message : "Embed prompt failed";
-            return NextResponse.json({ error: message }, { status: 503, headers: cors });
+            if (err instanceof InferenceError) {
+                return NextResponse.json(
+                    { error: err.code, message: err.message },
+                    { status: err.status, headers: cors },
+                );
+            }
+            const messageText = err instanceof Error ? err.message : "Embed prompt failed";
+            return NextResponse.json({ error: messageText }, { status: 503, headers: cors });
         }
         const { messages: msgs, rag } = prepared;
-
-        let plan;
-        try {
-            plan = await resolveInferencePlan({ supabase, widget });
-        } catch (err: any) {
-            const status = err instanceof InferenceError ? err.status : 503;
-            return NextResponse.json(
-                { error: err instanceof InferenceError ? err.code : "inference_misconfigured", message: err?.message || "Inference misconfigured" },
-                { status, headers: cors },
-            );
-        }
 
         const encoder = new TextEncoder();
         const decoder = new TextDecoder();
