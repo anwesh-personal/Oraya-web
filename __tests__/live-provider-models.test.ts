@@ -218,6 +218,7 @@ describe("widget uses the saved model", () => {
             stream: false,
         });
         assert.equal(req.body.model, "fixture-model-b");
+        assert.equal(req.body.temperature, undefined);
         assert.equal(req.url, "https://api.anthropic.com/v1/messages");
         assert.equal(req.headers["anthropic-version"], ANTHROPIC_API_VERSION);
     });

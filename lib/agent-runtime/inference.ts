@@ -99,17 +99,16 @@ export async function resolveInferencePlan(params: {
         }
     } else {
         model = nonEmpty(cfg.model) || nonEmpty(cfg.gateway_model) || nonEmpty(widget.model_override);
-    }
 
-    // ── Managed admin keys (ordered by priority) ──
-    const { data: slots } = await supabase
-        .from("managed_ai_keys")
-        .select("provider, api_key, priority")
-        .eq("is_active", true)
-        .order("priority", { ascending: true });
-    if (slots) {
-        for (const slot of slots) {
-            candidates.push({ source: "managed", provider: slot.provider, apiKey: slot.api_key });
+        const { data: slots } = await supabase
+            .from("managed_ai_keys")
+            .select("provider, api_key, priority")
+            .eq("is_active", true)
+            .order("priority", { ascending: true });
+        if (slots) {
+            for (const slot of slots) {
+                candidates.push({ source: "managed", provider: slot.provider, apiKey: slot.api_key });
+            }
         }
     }
 

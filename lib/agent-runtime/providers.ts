@@ -68,7 +68,6 @@ export function buildUpstreamRequest(opts: BuildUpstreamOpts): UpstreamRequest {
                 model,
                 messages: messages.filter((m) => m.role !== "system"),
                 system: messages.find((m) => m.role === "system")?.content || "",
-                temperature,
                 max_tokens: maxTokens,
                 ...(stream ? { stream: true } : {}),
             };

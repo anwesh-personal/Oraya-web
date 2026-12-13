@@ -333,8 +333,8 @@ export async function POST(request: NextRequest) {
             result = await callInferenceBlocking(plan, messages);
         } catch (err: any) {
             const status = err instanceof InferenceError ? err.status : 502;
-            const msg = err instanceof InferenceError && err.status === 503
-                ? "No AI providers configured"
+            const msg = err instanceof InferenceError
+                ? err.message
                 : "All AI providers failed";
             console.warn("[embed/chat] inference failed:", err?.message);
             return NextResponse.json({ error: msg }, { status, headers: cors });

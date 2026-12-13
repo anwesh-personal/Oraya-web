@@ -1600,7 +1600,16 @@
             headers: { "Content-Type": "application/json", "X-Widget-Key": WIDGET_KEY },
             body: JSON.stringify(payload),
         }).then(function (res) {
-            if (!res.ok || !res.body) throw new Error("Stream unavailable");
+            if (!res.ok) {
+                return res.json().then(function (data) {
+                    self.showTyping(false);
+                    self.isLoading = false;
+                    if (sendBtn) sendBtn.disabled = false;
+                    var detail = (data && (data.message || data.error)) || "The assistant could not answer.";
+                    self.addMessage("assistant", typeof detail === "string" ? detail : "The assistant could not answer.");
+                });
+            }
+            if (!res.body) throw new Error("Stream unavailable");
 
             self.showTyping(false);
 
