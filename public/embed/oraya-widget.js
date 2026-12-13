@@ -227,14 +227,14 @@
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                box-shadow: 0 4px 24px rgba(0,0,0,0.18), 0 0 0 0 rgba(124,58,237,0.4);
-                transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
-                            box-shadow 0.3s ease;
-                animation: ow-pulse 3s ease-in-out infinite;
+                box-shadow: 0 4px 24px rgba(0,0,0,0.18), 0 0 0 0 color-mix(in srgb, var(--ow-primary) 40%, transparent);
+                transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+                            box-shadow 0.35s ease;
+                animation: ow-pulse 3.2s ease-in-out infinite;
             }
             .ow-bubble:hover {
-                transform: scale(1.1);
-                box-shadow: 0 6px 32px rgba(0,0,0,0.24), 0 0 0 6px rgba(124,58,237,0.15);
+                transform: scale(1.08);
+                box-shadow: 0 8px 28px rgba(0,0,0,0.22), 0 0 0 6px color-mix(in srgb, var(--ow-primary) 18%, transparent);
             }
             .ow-bubble:active { transform: scale(0.95); }
 
@@ -247,8 +247,8 @@
             .ow-bubble.ow-open svg { transform: rotate(90deg); }
 
             @keyframes ow-pulse {
-                0%, 100% { box-shadow: 0 4px 24px rgba(0,0,0,0.18), 0 0 0 0 rgba(124,58,237,0.4); }
-                50% { box-shadow: 0 4px 24px rgba(0,0,0,0.18), 0 0 0 8px rgba(124,58,237,0); }
+                0%, 100% { box-shadow: 0 4px 24px rgba(0,0,0,0.18), 0 0 0 0 color-mix(in srgb, var(--ow-primary) 40%, transparent); }
+                50% { box-shadow: 0 4px 24px rgba(0,0,0,0.18), 0 0 0 8px color-mix(in srgb, var(--ow-primary) 0%, transparent); }
             }
 
             /* ── Unread Badge ───────────────────────────────────── */
@@ -292,10 +292,11 @@
                 flex-direction: column;
                 overflow: hidden;
                 opacity: 0;
-                transform: translateY(20px) scale(0.95);
+                transform: translateY(12px) scale(0.98);
+                transform-origin: bottom right;
                 pointer-events: none;
-                transition: opacity 0.3s ease,
-                            transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+                transition: opacity 0.22s ease,
+                            transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
             }
             .ow-window.ow-visible {
                 opacity: 1;
@@ -303,10 +304,10 @@
                 pointer-events: auto;
             }
 
-            .ow-window.bottom-right { bottom: 96px; right: 24px; }
-            .ow-window.bottom-left { bottom: 96px; left: 24px; }
-            .ow-window.top-right { top: 96px; right: 24px; }
-            .ow-window.top-left { top: 96px; left: 24px; }
+            .ow-window.bottom-right { bottom: 96px; right: 24px; transform-origin: bottom right; }
+            .ow-window.bottom-left { bottom: 96px; left: 24px; transform-origin: bottom left; }
+            .ow-window.top-right { top: 96px; right: 24px; transform-origin: top right; }
+            .ow-window.top-left { top: 96px; left: 24px; transform-origin: top left; }
 
             /* ── Header ─────────────────────────────────────────── */
 
@@ -409,12 +410,20 @@
                 flex: 0 0 auto;
             }
             .ow-scroll {
-                flex: 1 1 auto;
+                flex: 1 1 0%;
                 min-height: 0;
-                overflow: auto;
+                overflow-x: hidden;
+                overflow-y: auto;
                 overscroll-behavior: contain;
+                touch-action: pan-y;
+                pointer-events: auto;
                 scrollbar-width: thin;
-                scrollbar-color: var(--ow-border) transparent;
+                scrollbar-color: color-mix(in srgb, var(--ow-text) 35%, transparent) transparent;
+            }
+            .ow-scroll::-webkit-scrollbar { width: 8px; }
+            .ow-scroll::-webkit-scrollbar-thumb {
+                background: color-mix(in srgb, var(--ow-text) 35%, transparent);
+                border-radius: 8px;
             }
             .ow-messages {
                 display: flex;
@@ -431,11 +440,11 @@
                 font-size: 13.5px;
                 line-height: 1.55;
                 word-wrap: break-word;
-                animation: ow-msg-in 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+                animation: ow-msg-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
             }
             @keyframes ow-msg-in {
-                from { opacity: 0; transform: translateY(8px) scale(0.97); }
-                to { opacity: 1; transform: translateY(0) scale(1); }
+                from { opacity: 0; transform: translateY(8px); }
+                to { opacity: 1; transform: translateY(0); }
             }
 
             .ow-msg-user {
@@ -879,6 +888,18 @@
 
             /* ── Responsive ─────────────────────────────────────── */
 
+            @media (prefers-reduced-motion: reduce) {
+                .ow-window,
+                .ow-bubble,
+                .ow-msg,
+                .ow-typing-dot,
+                .ow-header-status::before,
+                .ow-badge {
+                    animation: none;
+                    transition: none;
+                }
+            }
+
             @media (max-width: 480px) {
                 .ow-window {
                     width: 100vw;
@@ -1101,7 +1122,22 @@
             this.shadow.appendChild(windowDiv.firstChild);
         }
 
+        host.setAttribute("data-lenis-prevent", "");
+        host.setAttribute("data-lenis-prevent-wheel", "");
+        host.setAttribute("data-lenis-prevent-touch", "");
         document.body.appendChild(host);
+        host.addEventListener("wheel", function (event) {
+            var scroller = self.shadow.getElementById("ow-scroll");
+            if (!scroller || !event.composedPath || event.composedPath().indexOf(scroller) === -1) return;
+            if (scroller.scrollHeight <= scroller.clientHeight + 1) return;
+            event.stopPropagation();
+        }, { passive: true });
+        host.addEventListener("touchmove", function (event) {
+            var scroller = self.shadow.getElementById("ow-scroll");
+            if (!scroller || !event.composedPath || event.composedPath().indexOf(scroller) === -1) return;
+            if (scroller.scrollHeight <= scroller.clientHeight + 1) return;
+            event.stopPropagation();
+        }, { passive: true });
 
         // Bind events
         this.bindEvents();
@@ -1138,14 +1174,6 @@
                 var fromEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
                 self._stickToBottom = fromEnd <= 1;
             });
-        }
-
-        if (scroller && typeof ResizeObserver !== "undefined") {
-            var frame = root.getElementById("ow-window") || root.querySelector(".ow-inline");
-            if (frame) {
-                var observer = new ResizeObserver(function () { self.fitScroll(); });
-                observer.observe(frame);
-            }
         }
 
         // Send button
@@ -1372,21 +1400,6 @@
         }
     };
 
-    OrayaWidget.prototype.fitScroll = function () {
-        var root = this.shadow;
-        if (!root) return;
-        var frame = root.getElementById("ow-window") || root.querySelector(".ow-inline");
-        var scroller = root.getElementById("ow-scroll");
-        if (!frame || !scroller) return;
-        var used = 0;
-        for (var i = 0; i < frame.children.length; i++) {
-            if (frame.children[i] === scroller) continue;
-            used += frame.children[i].offsetHeight;
-        }
-        var available = frame.clientHeight - used;
-        if (available > 0) scroller.style.height = available + "px";
-    };
-
     OrayaWidget.prototype.toggle = function (forceState) {
         this.isOpen = typeof forceState === "boolean" ? forceState : !this.isOpen;
 
@@ -1396,10 +1409,8 @@
         if (win) {
             if (this.isOpen) {
                 win.classList.add("ow-visible");
-                var self = this;
-                requestAnimationFrame(function () { self.fitScroll(); });
                 var input = this.shadow.getElementById("ow-input");
-                if (input) setTimeout(function () { input.focus(); self.fitScroll(); }, 300);
+                if (input) setTimeout(function () { input.focus(); }, 320);
             } else {
                 win.classList.remove("ow-visible");
             }
@@ -1578,7 +1589,6 @@
     OrayaWidget.prototype.scrollToBottom = function (force) {
         var container = this.shadow.getElementById("ow-scroll");
         if (!container) return;
-        this.fitScroll();
         var fromEnd = container.scrollHeight - container.scrollTop - container.clientHeight;
         if (!force && this._stickToBottom === false && fromEnd > 1) return;
         container.scrollTop = container.scrollHeight;
