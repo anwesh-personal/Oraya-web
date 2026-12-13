@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import crypto from "crypto";
+import { fetchLiveProviderModels, providerSaveDecision } from "@/lib/members/live-provider-models";
 
 export const dynamic = "force-dynamic";
 
@@ -85,7 +86,7 @@ export async function POST(request: NextRequest) {
         }
 
         const body = await request.json();
-        const { provider, label, api_key, base_url, available_models, is_valid } = body;
+        const { provider, label, api_key, base_url, selected_model } = body;
 
         if (!provider || !label || !api_key) {
             return NextResponse.json(
@@ -94,7 +95,7 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        const validProviders = ["openai", "anthropic", "google", "mistral", "xai", "custom"];
+        const validProviders = ["openai", "anthropic", "google", "mistral", "xai", "custom", "oraya"];
         if (!validProviders.includes(provider)) {
             return NextResponse.json(
                 { error: `Invalid provider. Must be one of: ${validProviders.join(", ")}` },
@@ -109,6 +110,17 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        const live = await fetchLiveProviderModels({
+            provider,
+            apiKey: api_key,
+            baseUrl: base_url,
+            origin: request.nextUrl.origin,
+        });
+        const decision = providerSaveDecision(live, selected_model);
+        if (!decision.save) {
+            return NextResponse.json({ error: decision.error }, { status: 400 });
+        }
+
         const insertData: Record<string, any> = {
             user_id: user.id,
             provider,
@@ -116,10 +128,12 @@ export async function POST(request: NextRequest) {
             api_key_encrypted: encrypt(api_key),
             api_key_hint: getKeyHint(api_key),
             base_url: base_url || null,
-            is_valid: is_valid === true,
-            validated_at: is_valid ? new Date().toISOString() : null,
-            available_models: available_models || [],
-            models_fetched_at: available_models?.length ? new Date().toISOString() : null,
+            is_valid: true,
+            validated_at: new Date().toISOString(),
+            validation_error: null,
+            available_models: decision.models,
+            selected_model: decision.selectedModel,
+            models_fetched_at: new Date().toISOString(),
         };
 
         const { data, error } = await (supabase as any)
@@ -165,24 +179,49 @@ export async function PATCH(request: NextRequest) {
 
         const safeUpdates: Record<string, any> = {};
 
-        // Allowed fields
         if (updates.label !== undefined) safeUpdates.label = updates.label.trim();
         if (updates.is_active !== undefined) safeUpdates.is_active = updates.is_active;
         if (updates.base_url !== undefined) safeUpdates.base_url = updates.base_url;
-        if (updates.available_models !== undefined) {
-            safeUpdates.available_models = updates.available_models;
-            safeUpdates.models_fetched_at = new Date().toISOString();
-        }
-        if (updates.is_valid !== undefined) {
-            safeUpdates.is_valid = updates.is_valid;
-            safeUpdates.validated_at = updates.is_valid ? new Date().toISOString() : null;
-            safeUpdates.validation_error = updates.validation_error || null;
-        }
 
-        // If updating API key, re-encrypt
-        if (updates.api_key) {
-            safeUpdates.api_key_encrypted = encrypt(updates.api_key);
-            safeUpdates.api_key_hint = getKeyHint(updates.api_key);
+        // A new key or a model choice is checked against the live provider before it is stored.
+        if (updates.selected_model !== undefined || updates.api_key) {
+            const { data: row, error: rowError } = await (supabase as any)
+                .from("user_ai_providers")
+                .select("provider, api_key_encrypted, base_url, selected_model")
+                .eq("id", id)
+                .eq("user_id", user.id)
+                .single();
+            if (rowError || !row) {
+                return NextResponse.json({ error: "Provider not found" }, { status: 404 });
+            }
+
+            const apiKey = updates.api_key || decrypt(row.api_key_encrypted);
+            if (!apiKey) {
+                return NextResponse.json({ error: "Stored key could not be read" }, { status: 400 });
+            }
+
+            const live = await fetchLiveProviderModels({
+                provider: row.provider,
+                apiKey,
+                baseUrl: updates.base_url !== undefined ? updates.base_url : row.base_url,
+                origin: request.nextUrl.origin,
+            });
+            const picked = updates.selected_model !== undefined ? updates.selected_model : row.selected_model;
+            const decision = providerSaveDecision(live, picked);
+            if (!decision.save) {
+                return NextResponse.json({ error: decision.error }, { status: 400 });
+            }
+
+            if (updates.api_key) {
+                safeUpdates.api_key_encrypted = encrypt(apiKey);
+                safeUpdates.api_key_hint = getKeyHint(apiKey);
+            }
+            safeUpdates.selected_model = decision.selectedModel;
+            safeUpdates.available_models = decision.models;
+            safeUpdates.models_fetched_at = new Date().toISOString();
+            safeUpdates.is_valid = true;
+            safeUpdates.validated_at = new Date().toISOString();
+            safeUpdates.validation_error = null;
         }
 
         if (Object.keys(safeUpdates).length === 0) {

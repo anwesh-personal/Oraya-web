@@ -7,7 +7,6 @@ import {
     ExternalLink, Cpu, Eye, EyeOff, Power, MoreHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { providers as providerRegistry } from "@/lib/ai-providers";
 import type { UserAIProvider } from "@/app/dashboard/providers/page";
 
 // ─────────────────────────────────────────────────────────────
@@ -38,7 +37,7 @@ const PROVIDER_CARDS: ProviderCardMeta[] = [
         docsUrl: "https://myoraya.space/dashboard/api-keys",
         keyPlaceholder: "ORAK-...",
         keyPrefix: "ORAK-",
-        description: "Oraya Sovereign Engine — Spark, Core, Rune, Iris, Prism, Voice",
+        description: "Oraya key check. Oraya does not publish a model list.",
     },
     {
         id: "openai",
@@ -50,7 +49,7 @@ const PROVIDER_CARDS: ProviderCardMeta[] = [
         docsUrl: "https://platform.openai.com/api-keys",
         keyPlaceholder: "sk-proj-...",
         keyPrefix: "sk-",
-        description: "GPT-4o, o1, o3 — industry-leading reasoning and multimodal",
+        description: "Models are loaded from your OpenAI account when the key is checked.",
     },
     {
         id: "anthropic",
@@ -62,7 +61,7 @@ const PROVIDER_CARDS: ProviderCardMeta[] = [
         docsUrl: "https://console.anthropic.com/settings/keys",
         keyPlaceholder: "sk-ant-...",
         keyPrefix: "sk-ant-",
-        description: "Claude 4, Sonnet, Haiku — exceptional writing and analysis",
+        description: "Models are loaded from your Anthropic account when the key is checked.",
     },
     {
         id: "google",
@@ -74,7 +73,7 @@ const PROVIDER_CARDS: ProviderCardMeta[] = [
         docsUrl: "https://aistudio.google.com/app/apikey",
         keyPlaceholder: "AIza...",
         keyPrefix: "AIza",
-        description: "Gemini 2.0 Flash, Pro — massive context windows",
+        description: "Models are loaded from your Google AI account when the key is checked.",
     },
     {
         id: "mistral",
@@ -86,7 +85,7 @@ const PROVIDER_CARDS: ProviderCardMeta[] = [
         docsUrl: "https://console.mistral.ai/api-keys",
         keyPlaceholder: "...",
         keyPrefix: "",
-        description: "Mistral Large, Codestral — multilingual and code",
+        description: "Models are loaded from your Mistral account when the key is checked.",
     },
     {
         id: "xai",
@@ -98,7 +97,7 @@ const PROVIDER_CARDS: ProviderCardMeta[] = [
         docsUrl: "https://console.x.ai",
         keyPlaceholder: "xai-...",
         keyPrefix: "xai-",
-        description: "Grok models with real-time knowledge",
+        description: "Models are loaded from your xAI account when the key is checked.",
     },
     {
         id: "custom",
@@ -116,6 +115,107 @@ const PROVIDER_CARDS: ProviderCardMeta[] = [
 
 function getCardMeta(id: string): ProviderCardMeta {
     return PROVIDER_CARDS.find(p => p.id === id) || PROVIDER_CARDS[PROVIDER_CARDS.length - 1];
+}
+
+function SavedModelControl({
+    providerId,
+    selectedModel,
+    onSaved,
+}: {
+    providerId: string;
+    selectedModel: string | null;
+    onSaved: (id: string, model: string) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const [loading, setLoading] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState("");
+    const [note, setNote] = useState("");
+    const [models, setModels] = useState<{ id: string; name: string }[]>([]);
+    const [pick, setPick] = useState(selectedModel || "");
+
+    const refresh = async () => {
+        setLoading(true);
+        setError("");
+        setNote("");
+        setModels([]);
+        try {
+            const res = await fetch("/api/members/providers/refresh", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: providerId }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Refresh failed");
+            setModels(data.models || []);
+            setNote(data.note || "");
+            setOpen(true);
+            if (data.selected_model) setPick(data.selected_model);
+        } catch (err: any) {
+            setError(err.message);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const saveModel = async () => {
+        if (!pick) return;
+        setSaving(true);
+        setError("");
+        try {
+            const res = await fetch("/api/members/providers", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: providerId, selected_model: pick }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Save failed");
+            onSaved(providerId, pick);
+            setOpen(false);
+        } catch (err: any) {
+            setError(err.message);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div className="mt-3">
+            <button
+                type="button"
+                onClick={refresh}
+                disabled={loading}
+                className="text-xs font-semibold text-[var(--primary)] hover:underline disabled:opacity-40"
+            >
+                {loading ? "Loading models..." : "Refresh models"}
+            </button>
+            {error && <p className="text-xs text-red-400 mt-2">{error}</p>}
+            {open && note && <p className="text-xs text-amber-300 mt-2">{note}</p>}
+            {open && models.length > 0 && (
+                <div className="flex gap-2 mt-2">
+                    <select
+                        value={pick}
+                        onChange={e => setPick(e.target.value)}
+                        className="flex-1 px-3 py-2 rounded-lg bg-[var(--surface-100)] border border-[var(--surface-300)] text-xs"
+                    >
+                        <option value="">Select a model</option>
+                        {models.map(m => (
+                            <option key={m.id} value={m.id}>{m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}</option>
+                        ))}
+                    </select>
+                    <button
+                        type="button"
+                        onClick={saveModel}
+                        disabled={saving || !pick}
+                        className="px-3 py-2 rounded-lg text-xs font-semibold text-white disabled:opacity-40"
+                        style={{ background: "var(--gradient-primary)" }}
+                    >
+                        {saving ? "Saving..." : "Save model"}
+                    </button>
+                </div>
+            )}
+        </div>
+    );
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -136,12 +236,14 @@ function ProviderCard({
     onKeyAdded,
     onKeyDeleted,
     onKeyToggled,
+    onModelSaved,
 }: {
     meta: ProviderCardMeta;
     existingKeys: UserAIProvider[];
     onKeyAdded: (key: UserAIProvider) => void;
     onKeyDeleted: (id: string) => void;
     onKeyToggled: (id: string, active: boolean) => void;
+    onModelSaved: (id: string, model: string) => void;
 }) {
     const [expanded, setExpanded] = useState(false);
     const [addingKey, setAddingKey] = useState(false);
@@ -154,6 +256,9 @@ function ProviderCard({
     const [validated, setValidated] = useState(false);
     const [validationError, setValidationError] = useState("");
     const [models, setModels] = useState<{ id: string; name: string }[]>([]);
+    const [selectedModelId, setSelectedModelId] = useState("");
+    const [noModelList, setNoModelList] = useState(false);
+    const [modelNote, setModelNote] = useState("");
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
     const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -168,6 +273,9 @@ function ProviderCard({
         setValidated(false);
         setValidationError("");
         setModels([]);
+        setSelectedModelId("");
+        setNoModelList(false);
+        setModelNote("");
         setError("");
         setAddingKey(false);
     };
@@ -179,6 +287,9 @@ function ProviderCard({
         setValidated(false);
         setValidationError("");
         setModels([]);
+        setSelectedModelId("");
+        setNoModelList(false);
+        setModelNote("");
 
         try {
             const res = await fetch("/api/members/providers/validate", {
@@ -194,6 +305,8 @@ function ProviderCard({
             if (data.valid) {
                 setValidated(true);
                 setModels(data.models || []);
+                setNoModelList(data.no_model_list === true);
+                setModelNote(data.note || "");
             } else {
                 setValidationError(data.error || "Invalid key");
             }
@@ -203,6 +316,8 @@ function ProviderCard({
             setValidating(false);
         }
     }, [apiKey, meta.id, baseUrl]);
+
+    const canSave = validated && !!label.trim() && (noModelList || (!!selectedModelId && models.some(m => m.id === selectedModelId)));
 
     // ── Save key ──
     const handleSave = async () => {
@@ -218,8 +333,7 @@ function ProviderCard({
                     label: label.trim(),
                     api_key: apiKey.trim(),
                     base_url: meta.id === "custom" ? baseUrl.trim() : undefined,
-                    is_valid: validated,
-                    available_models: models,
+                    selected_model: selectedModelId || undefined,
                 }),
             });
             if (!res.ok) { const d = await res.json(); throw new Error(d.error || "Save failed"); }
@@ -341,11 +455,9 @@ function ProviderCard({
                                             <code className="text-xs font-mono text-[var(--surface-500)] bg-[var(--surface-200)] px-2 py-0.5 rounded">
                                                 {key.api_key_hint || "••••••••"}
                                             </code>
-                                            {key.available_models && key.available_models.length > 0 && (
-                                                <span className="text-[10px] text-[var(--surface-500)]">
-                                                    · {key.available_models.length} model{key.available_models.length > 1 ? "s" : ""}
-                                                </span>
-                                            )}
+                                            <span className="text-[10px] font-mono text-[var(--surface-500)]">
+                                                {key.selected_model ? key.selected_model : "No model saved"}
+                                            </span>
                                         </div>
                                     </div>
                                 </div>
@@ -380,6 +492,11 @@ function ProviderCard({
                                     </button>
                                 </div>
                             </div>
+                            <SavedModelControl
+                                providerId={key.id}
+                                selectedModel={key.selected_model || null}
+                                onSaved={onModelSaved}
+                            />
                         </div>
                     ))}
 
@@ -434,7 +551,7 @@ function ProviderCard({
                                     <input
                                         type="password"
                                         value={apiKey}
-                                        onChange={e => { setApiKey(e.target.value); setValidated(false); setValidationError(""); }}
+                                        onChange={e => { setApiKey(e.target.value); setValidated(false); setValidationError(""); setModels([]); setSelectedModelId(""); setNoModelList(false); setModelNote(""); }}
                                         placeholder={meta.keyPlaceholder}
                                         className={cn(inputCls, "font-mono flex-1")}
                                     />
@@ -451,25 +568,33 @@ function ProviderCard({
                             </div>
 
                             {/* Validation result */}
-                            {validated && (
-                                <div className="p-3 rounded-xl bg-green-500/10 border border-green-500/20">
-                                    <div className="flex items-center gap-2 text-sm font-medium text-green-400">
-                                        <Check className="w-4 h-4" /> Key valid — {models.length} model{models.length !== 1 ? "s" : ""} available
-                                    </div>
-                                    {models.length > 0 && (
-                                        <div className="flex flex-wrap gap-1.5 mt-2">
-                                            {models.slice(0, 8).map(m => (
-                                                <span key={m.id} className="px-2 py-0.5 rounded-md bg-[var(--surface-200)] text-[10px] font-mono text-[var(--surface-600)]">
-                                                    {m.name || m.id}
-                                                </span>
-                                            ))}
-                                            {models.length > 8 && (
-                                                <span className="px-2 py-0.5 rounded-md bg-[var(--surface-200)] text-[10px] text-[var(--surface-500)]">
-                                                    +{models.length - 8} more
-                                                </span>
-                                            )}
-                                        </div>
-                                    )}
+                            {validated && models.length > 0 && (
+                                <div>
+                                    <label className="block text-xs font-medium text-[var(--surface-700)] mb-1.5">
+                                        Model ({models.length} from the provider just now)
+                                    </label>
+                                    <select
+                                        value={selectedModelId}
+                                        onChange={e => setSelectedModelId(e.target.value)}
+                                        className={inputCls}
+                                    >
+                                        <option value="">Select a model</option>
+                                        {models.map(m => (
+                                            <option key={m.id} value={m.id}>
+                                                {m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
+                            {validated && noModelList && (
+                                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
+                                    {modelNote || "This provider has no model list. No model ids were added."}
+                                </div>
+                            )}
+                            {validated && !noModelList && models.length === 0 && (
+                                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300">
+                                    The provider returned no models. Nothing was saved.
                                 </div>
                             )}
                             {validationError && (
@@ -488,7 +613,7 @@ function ProviderCard({
                                 </button>
                                 <button
                                     onClick={handleSave}
-                                    disabled={saving || !validated || !label.trim()}
+                                    disabled={saving || !canSave}
                                     className="px-6 py-2.5 rounded-xl text-sm font-semibold text-white transition-all disabled:opacity-40 flex items-center gap-2"
                                     style={{ background: "var(--gradient-primary)" }}
                                 >
@@ -541,6 +666,10 @@ export default function ProviderHub({ providers: initialProviders }: ProviderHub
         setAllKeys(prev => prev.map(k => k.id === id ? { ...k, is_active: active } : k));
     }, []);
 
+    const handleModelSaved = useCallback((id: string, model: string) => {
+        setAllKeys(prev => prev.map(k => k.id === id ? { ...k, selected_model: model } : k));
+    }, []);
+
     const totalConfigured = PROVIDER_CARDS.filter(p => (keysByProvider[p.id]?.length ?? 0) > 0).length;
 
     return (
@@ -579,6 +708,7 @@ export default function ProviderHub({ providers: initialProviders }: ProviderHub
                         onKeyAdded={handleKeyAdded}
                         onKeyDeleted={handleKeyDeleted}
                         onKeyToggled={handleKeyToggled}
+                        onModelSaved={handleModelSaved}
                     />
                 ))}
             </div>

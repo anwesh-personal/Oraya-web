@@ -130,7 +130,6 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
 
     // AI Model
     const [selectedProviderId, setSelectedProviderId] = useState(widget.user_provider_id || "");
-    const [selectedModel, setSelectedModel] = useState(widget.config?.model || "");
     // Embedding model — powers sovereign RAG/knowledge-base. Empty = RAG OFF
     // for this widget (matches resolveWidgetGateway backend behavior). Never a
     // hardcoded default.
@@ -247,8 +246,8 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
             branding: showBranding,
             company_logo_url: companyLogoUrl,
             window_style: windowStyle,
-            // AI Model
-            model: selectedModel,
+            // The widget sends the model saved on the provider row.
+            model: (providers.find((p: any) => p.id === selectedProviderId)?.selected_model) || "",
             // Embedding model (sovereign RAG). Empty string = RAG OFF for widget.
             embedding_model: selectedEmbeddingModel,
             // Training Data
@@ -336,7 +335,7 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
         darkMode, borderRadius, showBranding, bubbleSize, chatWidth, chatHeight,
         companyLogoUrl, windowStyle, soundEnabled, autoOpen, autoOpenDelay,
         placeholder,
-        selectedProviderId, selectedModel, selectedEmbeddingModel, qaItems, rawContext, promptLayers, rules,
+        selectedProviderId, providers, selectedEmbeddingModel, qaItems, rawContext, promptLayers, rules,
         formality, verbosity, emojiUsage, responseStyle,
         personalityText, styleText, toneText,
     ]);
@@ -861,7 +860,7 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
                                 <div className="space-y-4">
                                     <div>
                                         <label className="text-xs font-semibold text-[var(--surface-700)] mb-1.5 block">Provider</label>
-                                        <select value={selectedProviderId} onChange={e => { setSelectedProviderId(e.target.value); setSelectedModel(""); }}
+                                        <select value={selectedProviderId} onChange={e => setSelectedProviderId(e.target.value)}
                                             className="w-full px-4 py-3 rounded-xl border text-sm outline-none transition-colors focus:border-[var(--primary)]"
                                             style={inputStyle}>
                                             <option value="">— Select a provider —</option>
@@ -874,25 +873,16 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
                                     </div>
                                     {selectedProviderId && (() => {
                                         const prov = providers.find((p: any) => p.id === selectedProviderId);
-                                        const models = prov?.available_models || [];
+                                        const saved = prov?.selected_model || "";
                                         return (
-                                            <div>
-                                                <label className="text-xs font-semibold text-[var(--surface-700)] mb-1.5 block">
-                                                    Model {models.length > 0 && <span className="font-normal text-[var(--surface-500)]">({models.length} available)</span>}
-                                                </label>
-                                                {models.length > 0 ? (
-                                                    <select value={selectedModel} onChange={e => setSelectedModel(e.target.value)}
-                                                        className="w-full px-4 py-3 rounded-xl border text-sm outline-none transition-colors focus:border-[var(--primary)]"
-                                                        style={inputStyle}>
-                                                        <option value="">— Select a model —</option>
-                                                        {models.map((m: any) => (
-                                                            <option key={m.id} value={m.id}>{m.name || m.id}</option>
-                                                        ))}
-                                                    </select>
+                                            <div className="px-4 py-3 rounded-xl border text-sm" style={inputStyle}>
+                                                <p className="text-xs font-semibold text-[var(--surface-700)] mb-1">Model this widget sends</p>
+                                                {saved ? (
+                                                    <p className="font-mono text-sm">{saved}</p>
                                                 ) : (
-                                                    <input type="text" value={selectedModel} onChange={e => setSelectedModel(e.target.value)}
-                                                        className="w-full px-4 py-3 rounded-xl border text-sm font-mono outline-none transition-colors focus:border-[var(--primary)]"
-                                                        style={inputStyle} placeholder="Enter model identifier from your provider" />
+                                                    <p className="text-xs text-[var(--surface-500)]">
+                                                        No model is saved on this provider. Open AI Providers, check the key, and select a model. This widget will not call the provider until that model is saved.
+                                                    </p>
                                                 )}
                                             </div>
                                         );
@@ -918,7 +908,7 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
                                                     </select>
                                                 ) : (
                                                     <div className="w-full px-4 py-3 rounded-xl border text-sm text-[var(--surface-500)]" style={inputStyle}>
-                                                        No models available yet — validate/select a provider first to choose an embedding model.
+                                                        No live models on this provider yet. Check the key on AI Providers before choosing an embedding model.
                                                     </div>
                                                 )}
                                                 <p className="text-[11px] text-[var(--surface-500)] mt-1.5 leading-relaxed">

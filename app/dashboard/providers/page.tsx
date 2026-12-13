@@ -29,6 +29,7 @@ export interface UserAIProvider {
     validated_at: string | null;
     validation_error: string | null;
     available_models: { id: string; name: string; context_window?: number }[];
+    selected_model: string | null;
     models_fetched_at: string | null;
     is_active: boolean;
     created_at: string;

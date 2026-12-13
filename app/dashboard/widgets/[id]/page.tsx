@@ -47,7 +47,7 @@ async function getUserProviders() {
 
     const { data } = await (supabase as any)
         .from("user_ai_providers")
-        .select("id, provider, label, api_key_hint, is_valid, is_active, available_models")
+        .select("id, provider, label, api_key_hint, is_valid, is_active, available_models, selected_model")
         .eq("user_id", user.id)
         .eq("is_active", true)
         .order("created_at", { ascending: false });

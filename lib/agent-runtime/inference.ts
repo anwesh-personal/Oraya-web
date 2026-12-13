@@ -58,29 +58,25 @@ export async function resolveInferencePlan(params: {
     const cfg: Record<string, any> = widget.config || {};
     const candidates: InferenceCandidate[] = [];
 
-    // ── Dynamic model resolution (CONFIG-DRIVEN ONLY, no hardcoded default) ──
-    // Precedence (first non-empty wins), ALL sourced from the widget config/DB:
-    //   1. widget config.model            (set via the UI's dynamic model picker)
-    //   2. widget config.gateway_model    (explicit sovereign-gateway model id)
-    //   3. widget.model_override          (legacy per-deployment DB column, mig 049)
-    //   4. otherwise → FAIL LOUD (see below). We NEVER substitute a literal like
-    //      gpt-4o-mini or "orchestrated"; a silent model fallback is deceptive.
-    //      ("orchestrated" and any model id remain VALID values a client can set
-    //      explicitly via config — just never an implicit hardcoded default.)
-    // NOTE: an "agent template configured model" tier is intentionally NOT wired
-    //   here because agent_templates has no model column today (migration 021);
-    //   see the deferral note in the change report.
-    const model: string | null =
-        nonEmpty(cfg.model) || nonEmpty(cfg.gateway_model) || nonEmpty(widget.model_override);
-
-    // ── BYOK: the deployer's own provider (this is also how a widget uses the ──
-    // ── sovereign gateway: as a custom/oraya provider with its own base_url).  ──
+    // A widget bound to a provider sends that row's saved model id.
+    // A deployment does not carry its own model list, and an empty selection
+    // refuses rather than substituting another id.
+    let model: string | null = null;
     if (widget.user_provider_id) {
         const { data: up } = await supabase
             .from("user_ai_providers")
-            .select("provider, api_key_encrypted, base_url, is_active, is_valid")
+            .select("provider, api_key_encrypted, base_url, is_active, is_valid, selected_model")
             .eq("id", widget.user_provider_id)
             .single();
+        model = nonEmpty(up?.selected_model);
+        if (!model) {
+            throw new InferenceError(
+                422,
+                "No AI model is saved on this provider. Select a model for the provider and save it. " +
+                    "Refusing to substitute a default model.",
+                "no_model_configured",
+            );
+        }
         if (up?.is_active && up?.is_valid && up?.api_key_encrypted) {
             const dk = decryptKey(up.api_key_encrypted);
             if (dk) {
@@ -93,6 +89,8 @@ export async function resolveInferencePlan(params: {
                 });
             }
         }
+    } else {
+        model = nonEmpty(cfg.model) || nonEmpty(cfg.gateway_model) || nonEmpty(widget.model_override);
     }
 
     // ── Managed admin keys (ordered by priority) ──
