@@ -5,8 +5,8 @@
 import { timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { resolveWidgetGateway } from "@/lib/agent-runtime/gateway";
 import { loadTemplateInstall, TemplateMissingError } from "@/lib/agent-runtime/template-install";
+import { resolveDeploymentEmbedder } from "@/lib/knowledge/sync-embedder";
 import {
     cursorFilesFromRows,
     runKnowledgeSync,
@@ -15,6 +15,7 @@ import {
 } from "@/lib/knowledge/sync-cursor";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 const SHA = /^[a-f0-9]{7,64}$/i;
 
@@ -77,6 +78,17 @@ export async function POST(request: NextRequest) {
         checksum: file.checksum,
         sourceId: file.sourceId,
     }));
+    const { data: existingSources } = await supabase
+        .from("kb_sources")
+        .select("id, file_path, indexing_status")
+        .eq("deployment_id", deploymentId);
+    const sourceIds: Record<string, string> = {};
+    for (const row of existingSources || []) {
+        if (!row.file_path || !row.id) continue;
+        if (row.indexing_status === "ready" || row.indexing_status === "indexed") continue;
+        if (indexed.some((file) => file.path === row.file_path)) continue;
+        sourceIds[row.file_path] = row.id;
+    }
 
     let chunkSize: number | null = null;
     let chunkOverlap: number | null = null;
@@ -93,7 +105,7 @@ export async function POST(request: NextRequest) {
         settingsError = err instanceof TemplateMissingError ? err.message : (err?.message || "The template could not be read.");
     }
 
-    const gateway = await resolveWidgetGateway({ supabase, widget });
+    const gateway = await resolveDeploymentEmbedder(supabase, widget);
     const ran = await runKnowledgeSync({
         supabase,
         userId: widget.user_id,
@@ -103,6 +115,7 @@ export async function POST(request: NextRequest) {
         mode,
         allowEmpty: body.allowEmpty === true,
         indexed,
+        sourceIds,
         gateway,
         chunkSize,
         chunkOverlap,

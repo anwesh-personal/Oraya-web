@@ -156,6 +156,8 @@ export async function runKnowledgeSync(input: {
     chunkSize: number | null;
     chunkOverlap: number | null;
     settingsError: string | null;
+    /** Existing source rows to update in place. Not treated as already indexed. */
+    sourceIds?: Record<string, string>;
 }): Promise<{ error: string } | { headSha: string | null; files: SyncCursorFiles; results: FileSyncResult[] }> {
     const plan = planKnowledgeSync(input.indexed, input.files, input.mode, { allowEmpty: input.allowEmpty });
     if ("error" in plan) return plan;
@@ -175,7 +177,7 @@ export async function runKnowledgeSync(input: {
                 gateway: input.gateway,
                 userId: input.userId,
                 deploymentId: input.deploymentId,
-                sourceId: file.sourceId,
+                sourceId: file.sourceId ?? input.sourceIds?.[file.path] ?? null,
                 sourceType: "document",
                 title: publicSyncTitle(file.path, file.title),
                 content: file.content || "",

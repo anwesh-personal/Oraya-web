@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "crypto";
 import { planKnowledgeSync, runKnowledgeSync } from "../lib/knowledge/sync-cursor";
+import { isEmbedderModel, SOVEREIGN_EMBED_MODEL } from "../lib/knowledge/sync-embedder";
 
 function sha(text: string): string {
     return createHash("sha256").update(text, "utf8").digest("hex");
@@ -53,6 +54,14 @@ function fakeDb() {
     }
     return { from, tables, calls };
 }
+
+describe("embedder model", () => {
+    it("treats the sovereign embedder as an embedder and a chat model as not one", () => {
+        assert.equal(isEmbedderModel(SOVEREIGN_EMBED_MODEL), true);
+        assert.equal(isEmbedderModel("Qwen3-Embedding-0.6B"), true);
+        assert.equal(isEmbedderModel("claude-sonnet-5-5"), false);
+    });
+});
 
 describe("planKnowledgeSync", () => {
     it("ingests only a changed checksum and keeps the rest", () => {
