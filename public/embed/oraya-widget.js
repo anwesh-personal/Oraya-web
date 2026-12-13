@@ -399,19 +399,22 @@
 
             /* ── Messages ───────────────────────────────────────── */
 
-            .ow-scroll {
-                flex: 1 1 0;
+            .ow-frame {
+                display: flex;
+                flex-direction: column;
                 min-height: 0;
-                overflow-x: hidden;
-                overflow-y: scroll;
-                overscroll-behavior: contain;
-                -webkit-overflow-scrolling: touch;
+                overflow: hidden;
             }
-            .ow-scroll::-webkit-scrollbar { width: 10px; }
-            .ow-scroll::-webkit-scrollbar-track { background: transparent; }
-            .ow-scroll::-webkit-scrollbar-thumb {
-                background: var(--ow-border);
-                border-radius: 10px;
+            .ow-frame > :not(.ow-scroll) {
+                flex: 0 0 auto;
+            }
+            .ow-scroll {
+                flex: 1 1 auto;
+                min-height: 0;
+                overflow: auto;
+                overscroll-behavior: contain;
+                scrollbar-width: thin;
+                scrollbar-color: var(--ow-border) transparent;
             }
             .ow-messages {
                 display: flex;
@@ -872,9 +875,6 @@
                 border-radius: var(--ow-radius);
                 background: var(--ow-bg);
                 border: 1px solid var(--ow-border);
-                display: flex;
-                flex-direction: column;
-                overflow: hidden;
             }
 
             /* ── Responsive ─────────────────────────────────────── */
@@ -1008,7 +1008,7 @@
 
     function buildInputHTML(cfg) {
         var hasSpeech = typeof window !== 'undefined' && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window);
-        return '<div style="position:relative">'
+        return '<div class="ow-composer" style="position:relative">'
             + '<div class="ow-emoji-picker" id="ow-emoji-picker"></div>'
             + '<div class="ow-input-area">'
             + '<textarea class="ow-input" id="ow-input" placeholder="' + esc(cfg.placeholder || "Type a message...") + '" rows="1"></textarea>'
@@ -1042,7 +1042,7 @@
 
         inner += buildBrandingHTML(cfg);
 
-        return '<div class="ow-window ' + pos + ' ow-style-' + wstyle + '" id="ow-window">'
+        return '<div class="ow-window ow-frame ' + pos + ' ow-style-' + wstyle + '" id="ow-window">'
             + inner
             + '</div>';
     }
@@ -1083,7 +1083,7 @@
         if (cfg.widgetType === "inline") {
             var container = scriptTag.parentElement;
             var wrapper = document.createElement("div");
-            wrapper.innerHTML = '<div class="ow-inline">'
+            wrapper.innerHTML = '<div class="ow-inline ow-frame">'
                 + buildHeaderHTML(cfg)
                 + buildMessagesHTML(cfg)
                 + buildInputHTML(cfg)
@@ -1135,8 +1135,8 @@
         var scroller = root.getElementById("ow-scroll");
         if (scroller) {
             scroller.addEventListener("scroll", function () {
-                var distance = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-                self._stickToBottom = distance < 48;
+                var fromEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+                self._stickToBottom = fromEnd <= 1;
             });
         }
 
@@ -1553,8 +1553,8 @@
     OrayaWidget.prototype.scrollToBottom = function (force) {
         var container = this.shadow.getElementById("ow-scroll");
         if (!container) return;
-        var distance = container.scrollHeight - container.scrollTop - container.clientHeight;
-        if (!force && this._stickToBottom === false && distance > 48) return;
+        var fromEnd = container.scrollHeight - container.scrollTop - container.clientHeight;
+        if (!force && this._stickToBottom === false && fromEnd > 1) return;
         container.scrollTop = container.scrollHeight;
     };
 
