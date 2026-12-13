@@ -1659,6 +1659,10 @@
                         if (!line.startsWith("data: ")) continue;
                         try {
                             var data = JSON.parse(line.slice(6));
+                            if (data.notice) {
+                                contentEl.textContent = data.notice;
+                                self.scrollToBottom();
+                            }
                             if (data.chunk) {
                                 fullText += data.chunk;
                                 contentEl.innerHTML = mdToHtml(fullText);

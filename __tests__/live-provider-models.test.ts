@@ -170,12 +170,13 @@ function encryptFixture(text: string): string {
 function fakeSupabase(providerRow: Record<string, unknown> | null) {
     return {
         from(table: string) {
-            const result = table === "user_ai_providers"
+            let result = table === "user_ai_providers"
                 ? { data: providerRow }
                 : { data: [] };
             const api: any = {
                 select() { return api; },
                 eq() { return api; },
+                neq() { result = { data: [] }; return api; },
                 order() { return api; },
                 single() { return Promise.resolve(result); },
                 then(resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) {

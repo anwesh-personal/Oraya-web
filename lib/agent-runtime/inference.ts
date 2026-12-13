@@ -45,6 +45,13 @@ function nonEmpty(v: unknown): string | null {
     return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
 }
 
+/** A backup key that does not answer in this time is skipped. The next key starts. */
+const ATTEMPT_MS = 8000;
+
+function attemptSignal(): AbortSignal {
+    return AbortSignal.timeout(ATTEMPT_MS);
+}
+
 /**
  * Builds the ordered inference plan for a widget. Reads user_ai_providers +
  * managed_ai_keys with the service-role client (public runtime path).
@@ -97,9 +104,43 @@ export async function resolveInferencePlan(params: {
                 });
             }
         }
+
+        // The member's other keys for the same company, chosen key first.
+        if (up?.provider && widget.user_id && model) {
+            const { data: others } = await supabase
+                .from("user_ai_providers")
+                .select("id, provider, api_key_encrypted, base_url, is_active, is_valid, available_models")
+                .eq("user_id", widget.user_id)
+                .eq("provider", up.provider)
+                .eq("is_active", true)
+                .eq("is_valid", true)
+                .neq("id", widget.user_provider_id);
+            const list = Array.isArray(others) ? others : [];
+            for (const row of list) {
+                const ids = Array.isArray(row.available_models)
+                    ? row.available_models
+                        .map((item: any) => (typeof item?.id === "string" ? item.id.trim() : ""))
+                        .filter(Boolean)
+                    : [];
+                if (ids.length > 0 && !ids.includes(model)) continue;
+                if (!row.api_key_encrypted) continue;
+                const dk = decryptKey(row.api_key_encrypted);
+                if (!dk) continue;
+                const providerName = row.provider === "custom" && row.base_url ? "custom" : row.provider;
+                candidates.push({
+                    source: "byok",
+                    provider: providerName,
+                    apiKey: dk,
+                    baseUrl: row.base_url || undefined,
+                });
+            }
+        }
     } else {
         model = nonEmpty(cfg.model) || nonEmpty(cfg.gateway_model) || nonEmpty(widget.model_override);
+    }
 
+    // Platform keys only when this widget has none of its own.
+    if (candidates.length === 0) {
         const { data: slots } = await supabase
             .from("managed_ai_keys")
             .select("provider, api_key, priority")
@@ -131,6 +172,44 @@ export async function resolveInferencePlan(params: {
     };
 }
 
+export const RETRY_NOTICE = "That key did not answer. Trying the next one.";
+
+/** One provider attempt. A hang is cut off so the next key can start. */
+export async function connectCandidate(
+    plan: InferencePlan,
+    candidate: InferenceCandidate,
+    messages: ChatMessage[],
+    stream: boolean,
+): Promise<{ ok: true; response: Response } | { ok: false; detail: string }> {
+    try {
+        const req = buildUpstreamRequest({
+            provider: candidate.provider,
+            apiKey: candidate.apiKey,
+            model: plan.model,
+            messages,
+            temperature: plan.temperature,
+            maxTokens: plan.maxTokens,
+            stream,
+            baseUrl: candidate.baseUrl,
+            endpointUrl: candidate.endpointUrl,
+        });
+        const res = await fetch(req.url, {
+            method: "POST",
+            headers: req.headers,
+            body: JSON.stringify(req.body),
+            signal: attemptSignal(),
+        });
+        if (!res.ok || (stream && !res.body)) {
+            const errText = await res.text().catch(() => "Unknown error");
+            return { ok: false, detail: `${res.status}: ${errText.slice(0, 180)}` };
+        }
+        return { ok: true, response: res };
+    } catch (err: any) {
+        const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
+        return { ok: false, detail: timedOut ? "timed out" : (err?.message || "error") };
+    }
+}
+
 /**
  * Blocking inference. Tries candidates in order until one returns content.
  * Throws InferenceError(503) when no candidate exists, InferenceError(502) when
@@ -146,43 +225,23 @@ export async function callInferenceBlocking(
 
     const failures: string[] = [];
     for (const c of plan.candidates) {
-        try {
-            const req = buildUpstreamRequest({
-                provider: c.provider,
-                apiKey: c.apiKey,
-                model: plan.model,
-                messages,
-                temperature: plan.temperature,
-                maxTokens: plan.maxTokens,
-                stream: false,
-                baseUrl: c.baseUrl,
-                endpointUrl: c.endpointUrl,
-            });
-            const res = await fetch(req.url, {
-                method: "POST",
-                headers: req.headers,
-                body: JSON.stringify(req.body),
-            });
-            if (!res.ok) {
-                const errText = await res.text().catch(() => "Unknown error");
-                failures.push(`${c.source}/${c.provider} ${res.status}: ${errText.slice(0, 200)}`);
-                continue;
-            }
-            const data = await res.json();
-            const { content, totalTokens } = parseBlockingResponse(c.provider, data);
-            if (content) {
-                return {
-                    content,
-                    totalTokens,
-                    source: c.source,
-                    provider: c.provider,
-                    model: plan.model,
-                };
-            }
-            failures.push(`${c.source}/${c.provider}: empty response`);
-        } catch (err: any) {
-            failures.push(`${c.source}/${c.provider}: ${err?.message || "error"}`);
+        const attempt = await connectCandidate(plan, c, messages, false);
+        if (!attempt.ok) {
+            failures.push(`${c.source}/${c.provider}: ${attempt.detail}`);
+            continue;
         }
+        const data = await attempt.response.json();
+        const { content, totalTokens } = parseBlockingResponse(c.provider, data);
+        if (content) {
+            return {
+                content,
+                totalTokens,
+                source: c.source,
+                provider: c.provider,
+                model: plan.model,
+            };
+        }
+        failures.push(`${c.source}/${c.provider}: empty response`);
     }
 
     throw new InferenceError(502, `All AI providers failed: ${failures.join(" | ")}`);
@@ -208,32 +267,12 @@ export async function openInferenceStream(
 
     const failures: string[] = [];
     for (const c of plan.candidates) {
-        try {
-            const req = buildUpstreamRequest({
-                provider: c.provider,
-                apiKey: c.apiKey,
-                model: plan.model,
-                messages,
-                temperature: plan.temperature,
-                maxTokens: plan.maxTokens,
-                stream: true,
-                baseUrl: c.baseUrl,
-                endpointUrl: c.endpointUrl,
-            });
-            const res = await fetch(req.url, {
-                method: "POST",
-                headers: req.headers,
-                body: JSON.stringify(req.body),
-            });
-            if (!res.ok || !res.body) {
-                const errText = await res.text().catch(() => "Unknown");
-                failures.push(`${c.source}/${c.provider} ${res.status}: ${errText.slice(0, 200)}`);
-                continue;
-            }
-            return { response: res, candidate: c };
-        } catch (err: any) {
-            failures.push(`${c.source}/${c.provider}: ${err?.message || "error"}`);
+        const attempt = await connectCandidate(plan, c, messages, true);
+        if (!attempt.ok) {
+            failures.push(`${c.source}/${c.provider}: ${attempt.detail}`);
+            continue;
         }
+        return { response: attempt.response, candidate: c };
     }
 
     throw new InferenceError(502, `Provider error: ${failures.join(" | ")}`);

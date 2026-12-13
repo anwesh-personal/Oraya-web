@@ -10,7 +10,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import {
     resolveInferencePlan,
-    openInferenceStream,
+    connectCandidate,
+    RETRY_NOTICE,
     InferenceError,
     parseStreamChunk,
     resolveWidgetGateway,
@@ -191,37 +192,51 @@ export async function POST(request: NextRequest) {
         }
         const { messages: msgs, rag } = prepared;
 
-        // ── Resolve + open the streaming upstream ──
         let plan;
         try {
             plan = await resolveInferencePlan({ supabase, widget });
         } catch (err: any) {
-            // Fail loud + honest: no model configured (422) or sovereign path
-            // selected but unconfigured (503). Never a silent default model.
             const status = err instanceof InferenceError ? err.status : 503;
-            const code = err instanceof InferenceError ? err.code : "inference_misconfigured";
-            return NextResponse.json({ error: code, message: err?.message || "Inference misconfigured" }, { status, headers: cors });
+            return NextResponse.json(
+                { error: err instanceof InferenceError ? err.code : "inference_misconfigured", message: err?.message || "Inference misconfigured" },
+                { status, headers: cors },
+            );
         }
 
-        let opened;
-        try {
-            opened = await openInferenceStream(plan, msgs);
-        } catch (err: any) {
-            const status = err instanceof InferenceError ? err.status : 502;
-            return NextResponse.json({ error: err?.message || "Provider error" }, { status, headers: cors });
-        }
-
-        const { response: upRes, candidate } = opened;
-        const providerName = candidate.provider;
-
-        // Create SSE response stream
         const encoder = new TextEncoder();
         const decoder = new TextDecoder();
         let fullContent = "";
+        let providerName = "";
+        let candidate = plan.candidates[0];
 
         const stream = new ReadableStream({
             async start(controller) {
-                const reader = upRes.body!.getReader();
+                const send = (obj: unknown) => {
+                    controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+                };
+
+                let upRes: Response | null = null;
+                for (let i = 0; i < plan.candidates.length; i++) {
+                    const next = plan.candidates[i];
+                    const attempt = await connectCandidate(plan, next, msgs, true);
+                    if (attempt.ok) {
+                        upRes = attempt.response;
+                        candidate = next;
+                        providerName = next.provider;
+                        break;
+                    }
+                    if (i < plan.candidates.length - 1) {
+                        send({ notice: RETRY_NOTICE });
+                    }
+                }
+
+                if (!upRes?.body) {
+                    send({ error: "Every provider failed." });
+                    controller.close();
+                    return;
+                }
+
+                const reader = upRes.body.getReader();
                 let buffer = "";
 
                 try {
