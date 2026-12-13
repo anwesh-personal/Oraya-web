@@ -683,6 +683,24 @@
             .ow-send:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
             .ow-send svg { width: 18px; height: 18px; fill: white; }
 
+            .ow-action {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                flex-shrink: 0;
+                margin: 0 16px 12px;
+                padding: 10px 16px;
+                border-radius: 12px;
+                background: var(--ow-primary);
+                color: #fff;
+                font-weight: 600;
+                font-size: 13.5px;
+                text-decoration: none;
+                cursor: pointer;
+            }
+            .ow-action:hover { filter: brightness(1.08); }
+            .ow-action:focus-visible { outline: 2px solid var(--ow-text); outline-offset: 2px; }
+
             /* ── Input Toolbar ──────────────────────────────────── */
 
             .ow-toolbar {
@@ -1044,6 +1062,35 @@
             + '</div>';
     }
 
+    var ACTION_LABELS = { book: "Book", buy: "Buy now", cart: "Add to cart" };
+
+    function readPanelAction(tag) {
+        var kind = (tag.getAttribute("data-oraya-action") || "").trim().toLowerCase();
+        if (!kind) return null;
+        var label = (tag.getAttribute("data-oraya-action-label") || "").trim();
+        if (!label) label = ACTION_LABELS[kind] || "";
+        var rawUrl = (tag.getAttribute("data-oraya-action-url") || "").trim();
+        var href = "";
+        if (!rawUrl) {
+            console.error("[Oraya Widget] data-oraya-action needs a short label and an http(s) data-oraya-action-url.");
+            return null;
+        }
+        try {
+            var parsed = new URL(rawUrl, window.location.href);
+            if (parsed.protocol === "http:" || parsed.protocol === "https:") href = parsed.href;
+        } catch (e) { href = ""; }
+        if (!label || !href || label.length > 80) {
+            console.error("[Oraya Widget] data-oraya-action needs a short label and an http(s) data-oraya-action-url.");
+            return null;
+        }
+        return { kind: kind, label: label, href: href };
+    }
+
+    function buildActionHTML(cfg) {
+        if (!cfg.action) return "";
+        return '<a class="ow-action" id="ow-action" data-action="' + esc(cfg.action.kind) + '" href="' + esc(cfg.action.href) + '" target="_blank" rel="noopener noreferrer">' + esc(cfg.action.label) + '</a>';
+    }
+
     function buildBrandingHTML(cfg) {
         if (cfg.showBranding === false) return "";
         return '<div class="ow-branding">Powered by <a href="https://oraya.dev" target="_blank" rel="noopener">Oraya</a></div>';
@@ -1061,6 +1108,7 @@
             inner += buildInputHTML(cfg);
         }
 
+        inner += buildActionHTML(cfg);
         inner += buildBrandingHTML(cfg);
 
         return '<div class="ow-window ow-frame ' + pos + ' ow-style-' + wstyle + '" id="ow-window">'
@@ -1108,6 +1156,7 @@
                 + buildHeaderHTML(cfg)
                 + buildMessagesHTML(cfg)
                 + buildInputHTML(cfg)
+                + buildActionHTML(cfg)
                 + buildBrandingHTML(cfg)
                 + '</div>';
             this.shadow.appendChild(wrapper.firstChild);
@@ -1847,6 +1896,107 @@
             });
     };
 
+    // ─── Host icon color, read once before the bubble paints ───────────────
+    // Order: data-oraya-color, theme-color, accent/primary variables, header.
+    // A missing or pale sample is skipped. The saved brand color stays if none fit.
+
+    function iconChannels(raw) {
+        if (raw == null) return null;
+        var s = String(raw).trim();
+        if (!s || /^(unset|inherit|initial|revert|revert-layer|transparent|none|currentcolor)$/i.test(s)) return null;
+        var hex = s.match(/^#([0-9a-f]{3,8})$/i);
+        var r, g, b, a = 1;
+        if (hex) {
+            var h = hex[1];
+            if (h.length === 3 || h.length === 4) {
+                r = parseInt(h[0] + h[0], 16);
+                g = parseInt(h[1] + h[1], 16);
+                b = parseInt(h[2] + h[2], 16);
+                if (h.length === 4) a = parseInt(h[3] + h[3], 16) / 255;
+            } else if (h.length === 6 || h.length === 8) {
+                r = parseInt(h.slice(0, 2), 16);
+                g = parseInt(h.slice(2, 4), 16);
+                b = parseInt(h.slice(4, 6), 16);
+                if (h.length === 8) a = parseInt(h.slice(6, 8), 16) / 255;
+            } else {
+                return null;
+            }
+        } else {
+            var m = s.match(/^rgba?\(\s*([0-9.]+%?)[,\s]+([0-9.]+%?)[,\s]+([0-9.]+%?)(?:[,\s/]+([0-9.]+%?))?\s*\)$/i);
+            if (!m) return null;
+            function chan(v) {
+                if (String(v).indexOf("%") !== -1) return Math.round(parseFloat(v) * 2.55);
+                return parseFloat(v);
+            }
+            r = chan(m[1]); g = chan(m[2]); b = chan(m[3]);
+            if (m[4] != null) a = String(m[4]).indexOf("%") !== -1 ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+        }
+        if (![r, g, b, a].every(function (n) { return n === n; })) return null;
+        if (a < 0.5) return null;
+        return { r: r, g: g, b: b };
+    }
+
+    function iconTooPale(ch) {
+        function lin(c) {
+            var x = c / 255;
+            return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+        }
+        var L = 0.2126 * lin(ch.r) + 0.7152 * lin(ch.g) + 0.0722 * lin(ch.b);
+        return L >= 0.7;
+    }
+
+    function iconHex(ch) {
+        function h(n) {
+            var v = Math.max(0, Math.min(255, Math.round(n)));
+            return ("0" + v.toString(16)).slice(-2);
+        }
+        return "#" + h(ch.r) + h(ch.g) + h(ch.b);
+    }
+
+    function iconSample(raw, allowPale) {
+        var ch = iconChannels(raw);
+        if (!ch || (!allowPale && iconTooPale(ch))) return null;
+        return iconHex(ch);
+    }
+
+    function hostIconColor(tag) {
+        var forced = iconSample(tag.getAttribute("data-oraya-color"), true);
+        if (forced) return forced;
+
+        var metas = document.querySelectorAll('meta[name="theme-color"]');
+        var plain = null;
+        for (var i = 0; i < metas.length; i++) {
+            var media = metas[i].getAttribute("media");
+            var content = metas[i].getAttribute("content");
+            if (media) {
+                try {
+                    if (window.matchMedia(media).matches) {
+                        var themed = iconSample(content, false);
+                        if (themed) return themed;
+                    }
+                } catch (e) { /* ignore a bad media query */ }
+            } else if (!plain) {
+                plain = content;
+            }
+        }
+        var fromMeta = iconSample(plain, false);
+        if (fromMeta) return fromMeta;
+
+        var root = getComputedStyle(document.documentElement);
+        var names = ["--accent", "--primary", "--color-accent", "--color-primary", "--accent-color", "--primary-color"];
+        for (var n = 0; n < names.length; n++) {
+            var fromVar = iconSample(root.getPropertyValue(names[n]), false);
+            if (fromVar) return fromVar;
+        }
+
+        var header = document.querySelector("header") || document.querySelector("[role='banner']");
+        if (header) {
+            var fromHeader = iconSample(getComputedStyle(header).backgroundColor, false);
+            if (fromHeader) return fromHeader;
+        }
+        return null;
+    }
+
     // ─── Boot ───────────────────────────────────────────────────────────────
 
     function boot() {
@@ -1857,6 +2007,12 @@
             })
             .then(function (data) {
                 if (!data.config) throw new Error("No config in response");
+                var icon = hostIconColor(scriptTag);
+                if (icon) {
+                    data.config.primaryColor = icon;
+                    data.config.accentColor = icon;
+                }
+                data.config.action = readPanelAction(scriptTag);
                 var widget = new OrayaWidget(data.config);
                 widget.init();
             })
