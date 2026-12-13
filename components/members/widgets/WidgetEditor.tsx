@@ -10,6 +10,7 @@ import {
     Copy, Download, ArrowRight, Tag, X,
 } from "lucide-react";
 import { DeploymentKnowledge } from "./DeploymentKnowledge";
+import { initialScreenModel, widgetModelOptions } from "@/lib/members/provider-row";
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -130,6 +131,14 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
 
     // AI Model
     const [selectedProviderId, setSelectedProviderId] = useState(widget.user_provider_id || "");
+    const [selectedModel, setSelectedModel] = useState(() => {
+        const starting = providers.find((p: any) => p.id === widget.user_provider_id);
+        return initialScreenModel(widget.config?.model, starting?.selected_model, starting?.available_models);
+    });
+    const [testMessage, setTestMessage] = useState("");
+    const [testReply, setTestReply] = useState("");
+    const [testError, setTestError] = useState("");
+    const [testing, setTesting] = useState(false);
     // Embedding model — powers sovereign RAG/knowledge-base. Empty = RAG OFF
     // for this widget (matches resolveWidgetGateway backend behavior). Never a
     // hardcoded default.
@@ -246,8 +255,8 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
             branding: showBranding,
             company_logo_url: companyLogoUrl,
             window_style: windowStyle,
-            // The widget sends the model saved on the provider row.
-            model: (providers.find((p: any) => p.id === selectedProviderId)?.selected_model) || "",
+            // The model selected on this agent screen, including one tested before Save.
+            model: selectedModel,
             // Embedding model (sovereign RAG). Empty string = RAG OFF for widget.
             embedding_model: selectedEmbeddingModel,
             // Training Data
@@ -335,7 +344,7 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
         darkMode, borderRadius, showBranding, bubbleSize, chatWidth, chatHeight,
         companyLogoUrl, windowStyle, soundEnabled, autoOpen, autoOpenDelay,
         placeholder,
-        selectedProviderId, providers, selectedEmbeddingModel, qaItems, rawContext, promptLayers, rules,
+        selectedProviderId, selectedModel, selectedEmbeddingModel, qaItems, rawContext, promptLayers, rules,
         formality, verbosity, emojiUsage, responseStyle,
         personalityText, styleText, toneText,
     ]);
@@ -860,33 +869,116 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
                                 <div className="space-y-4">
                                     <div>
                                         <label className="text-xs font-semibold text-[var(--surface-700)] mb-1.5 block">Provider</label>
-                                        <select value={selectedProviderId} onChange={e => setSelectedProviderId(e.target.value)}
+                                        <select value={selectedProviderId} onChange={e => {
+                                            const id = e.target.value;
+                                            setSelectedProviderId(id);
+                                            const prov = providers.find((p: any) => p.id === id);
+                                            setSelectedModel(initialScreenModel("", prov?.selected_model, prov?.available_models));
+                                            setTestReply("");
+                                            setTestError("");
+                                        }}
                                             className="w-full px-4 py-3 rounded-xl border text-sm outline-none transition-colors focus:border-[var(--primary)]"
                                             style={inputStyle}>
-                                            <option value="">— Select a provider —</option>
+                                            <option value="">Select a provider</option>
                                             {providers.map((p: any) => (
                                                 <option key={p.id} value={p.id}>
-                                                    {p.label} ({p.provider}) — {p.api_key_hint} {p.is_valid ? "✓" : "⚠"}
+                                                    {p.label} ({p.provider}) {p.api_key_hint} {p.is_valid ? "✓" : "⚠"}
                                                 </option>
                                             ))}
                                         </select>
                                     </div>
                                     {selectedProviderId && (() => {
                                         const prov = providers.find((p: any) => p.id === selectedProviderId);
-                                        const saved = prov?.selected_model || "";
+                                        const options = widgetModelOptions(prov?.available_models);
                                         return (
-                                            <div className="px-4 py-3 rounded-xl border text-sm" style={inputStyle}>
-                                                <p className="text-xs font-semibold text-[var(--surface-700)] mb-1">Model this widget sends</p>
-                                                {saved ? (
-                                                    <p className="font-mono text-sm">{saved}</p>
+                                            <div>
+                                                <label className="text-xs font-semibold text-[var(--surface-700)] mb-1.5 block">Model</label>
+                                                {options.length > 0 ? (
+                                                    <select
+                                                        value={options.some((row) => row.id === selectedModel) ? selectedModel : ""}
+                                                        onChange={e => {
+                                                            setSelectedModel(e.target.value);
+                                                            setTestReply("");
+                                                            setTestError("");
+                                                        }}
+                                                        className="w-full px-4 py-3 rounded-xl border text-sm font-mono outline-none transition-colors focus:border-[var(--primary)]"
+                                                        style={inputStyle}
+                                                    >
+                                                        <option value="">Select a model</option>
+                                                        {options.map((row) => (
+                                                            <option key={row.id} value={row.id}>{row.label}</option>
+                                                        ))}
+                                                    </select>
                                                 ) : (
                                                     <p className="text-xs text-[var(--surface-500)]">
-                                                        No model is saved on this provider. Open AI Providers, check the key, and select a model. This widget will not call the provider until that model is saved.
+                                                        No models are stored for this provider. Validate the key on AI Providers.
                                                     </p>
                                                 )}
                                             </div>
                                         );
                                     })()}
+
+                                    <div className="space-y-2">
+                                        <label className="text-xs font-semibold text-[var(--surface-700)] block">Test message</label>
+                                        <textarea
+                                            value={testMessage}
+                                            onChange={e => setTestMessage(e.target.value)}
+                                            rows={3}
+                                            placeholder="Type a message"
+                                            className="w-full px-4 py-3 rounded-xl border text-sm outline-none transition-colors focus:border-[var(--primary)]"
+                                            style={inputStyle}
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={async () => {
+                                                setTestReply("");
+                                                setTestError("");
+                                                if (!selectedModel) return;
+                                                if (!testMessage.trim()) {
+                                                    setTestError("Type a message.");
+                                                    return;
+                                                }
+                                                setTesting(true);
+                                                try {
+                                                    const res = await fetch("/api/members/widgets/test-chat", {
+                                                        method: "POST",
+                                                        headers: { "Content-Type": "application/json" },
+                                                        body: JSON.stringify({
+                                                            provider_id: selectedProviderId,
+                                                            model: selectedModel,
+                                                            message: testMessage,
+                                                        }),
+                                                    });
+                                                    const data = await res.json().catch(() => ({}));
+                                                    if (!res.ok) {
+                                                        setTestError(data.error || "The provider returned an error.");
+                                                        return;
+                                                    }
+                                                    setTestReply(typeof data.reply === "string" ? data.reply : "");
+                                                } catch (err: any) {
+                                                    setTestError(err.message || "Test failed");
+                                                } finally {
+                                                    setTesting(false);
+                                                }
+                                            }}
+                                            disabled={testing}
+                                            className="px-4 py-2.5 rounded-xl text-sm font-semibold text-white disabled:opacity-40"
+                                            style={{ background: "var(--gradient-primary)" }}
+                                        >
+                                            {testing ? "Sending..." : "Send"}
+                                        </button>
+                                        {!selectedModel && (
+                                            <p className="text-xs text-[var(--surface-500)]">No model is selected.</p>
+                                        )}
+                                        {testError && (
+                                            <p className="text-xs text-red-400 whitespace-pre-wrap">{testError}</p>
+                                        )}
+                                        {testReply && (
+                                            <div className="px-4 py-3 rounded-xl border text-sm whitespace-pre-wrap" style={inputStyle}>
+                                                {testReply}
+                                            </div>
+                                        )}
+                                    </div>
 
                                     {/* ── Embedding model (sovereign RAG) ── */}
                                     {selectedProviderId && (() => {
@@ -895,7 +987,7 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
                                         return (
                                             <div className="pt-2 border-t border-[var(--surface-200)]">
                                                 <label className="text-xs font-semibold text-[var(--surface-700)] mb-1.5 block">
-                                                    Embedding Model <span className="font-normal text-[var(--surface-500)]">(optional — powers knowledge base / RAG)</span>
+                                                    Embedding Model <span className="font-normal text-[var(--surface-500)]">(optional, powers knowledge base / RAG)</span>
                                                 </label>
                                                 {models.length > 0 ? (
                                                     <select value={selectedEmbeddingModel} onChange={e => setSelectedEmbeddingModel(e.target.value)}

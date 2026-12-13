@@ -58,17 +58,25 @@ export async function resolveInferencePlan(params: {
     const cfg: Record<string, any> = widget.config || {};
     const candidates: InferenceCandidate[] = [];
 
-    // A widget bound to a provider sends that row's saved model id.
-    // A deployment does not carry its own model list, and an empty selection
-    // refuses rather than substituting another id.
+    // A widget bound to a provider uses the global key on that row.
+    // If this agent has a saved model id and that id is in the stored list, send it.
+    // Otherwise send the model saved on the provider row. Never substitute another id.
     let model: string | null = null;
     if (widget.user_provider_id) {
         const { data: up } = await supabase
             .from("user_ai_providers")
-            .select("provider, api_key_encrypted, base_url, is_active, is_valid, selected_model")
+            .select("provider, api_key_encrypted, base_url, is_active, is_valid, selected_model, available_models")
             .eq("id", widget.user_provider_id)
             .single();
-        model = nonEmpty(up?.selected_model);
+        const storedIds = Array.isArray(up?.available_models)
+            ? up.available_models
+                .map((row: any) => (typeof row?.id === "string" ? row.id.trim() : ""))
+                .filter(Boolean)
+            : [];
+        const agentModel = nonEmpty(cfg.model);
+        model = agentModel && storedIds.includes(agentModel)
+            ? agentModel
+            : nonEmpty(up?.selected_model);
         if (!model) {
             throw new InferenceError(
                 422,

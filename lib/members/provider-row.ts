@@ -51,6 +51,25 @@ export function modelRows(models: LiveModel[] | null | undefined): { id: string;
     }));
 }
 
+/** Agent model menu. Stored rows only. Nothing is added from a catalogue. */
+export function widgetModelOptions(stored: LiveModel[] | null | undefined) {
+    return modelRows(stored);
+}
+
+/** What the agent screen shows before Save. An id must already be in the stored list. */
+export function initialScreenModel(
+    agentModel: unknown,
+    providerSelected: unknown,
+    stored: LiveModel[] | null | undefined,
+): string {
+    const ids = new Set(modelsOnScreen({ available_models: stored }).map((model) => model.id));
+    const agent = typeof agentModel === "string" ? agentModel.trim() : "";
+    if (agent && ids.has(agent)) return agent;
+    const saved = typeof providerSelected === "string" ? providerSelected.trim() : "";
+    if (saved && ids.has(saved)) return saved;
+    return "";
+}
+
 export function buildValidatedInsert(input: {
     userId: string;
     provider: string;
