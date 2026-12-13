@@ -22,6 +22,14 @@ function getEncKey(): Buffer {
     return crypto.createHash("sha256").update(ENCRYPTION_KEY).digest();
 }
 
+/** Encrypts to the `iv:data` hex payload decryptKey reads. */
+export function encryptKey(text: string): string {
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv("aes-256-cbc", getEncKey(), iv);
+    const encrypted = cipher.update(text, "utf8", "hex") + cipher.final("hex");
+    return `${iv.toString("hex")}:${encrypted}`;
+}
+
 /** Decrypts an `iv:data` hex payload. Returns "" on any failure (as before). */
 export function decryptKey(encrypted: string): string {
     try {

@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 
 export interface UserAIProvider {
     id: string;
-    provider: "openai" | "anthropic" | "google" | "mistral" | "xai" | "custom";
+    provider: "openai" | "anthropic" | "google" | "mistral" | "xai" | "custom" | "oraya";
     label: string;
     api_key_display: string;
     api_key_hint: string;

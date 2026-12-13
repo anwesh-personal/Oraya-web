@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import crypto from "crypto";
 import { fetchLiveProviderModels, providerSaveDecision } from "@/lib/members/live-provider-models";
+import { applyStoredSelection } from "@/lib/members/provider-row";
 
 export const dynamic = "force-dynamic";
 
@@ -183,8 +184,24 @@ export async function PATCH(request: NextRequest) {
         if (updates.is_active !== undefined) safeUpdates.is_active = updates.is_active;
         if (updates.base_url !== undefined) safeUpdates.base_url = updates.base_url;
 
-        // A new key or a model choice is checked against the live provider before it is stored.
-        if (updates.selected_model !== undefined || updates.api_key) {
+        // Choosing a model writes that id on the row. The stored list is not fetched again.
+        if (updates.selected_model !== undefined && !updates.api_key) {
+            const { data: row, error: rowError } = await (supabase as any)
+                .from("user_ai_providers")
+                .select("available_models, selected_model")
+                .eq("id", id)
+                .eq("user_id", user.id)
+                .single();
+            if (rowError || !row) {
+                return NextResponse.json({ error: "Provider not found" }, { status: 404 });
+            }
+            const applied = applyStoredSelection(row, updates.selected_model);
+            if (!applied.ok) {
+                return NextResponse.json({ error: applied.error }, { status: 400 });
+            }
+            safeUpdates.selected_model = applied.row.selected_model;
+        } else if (updates.api_key) {
+            // A replacement key is checked against the live provider before it is stored.
             const { data: row, error: rowError } = await (supabase as any)
                 .from("user_ai_providers")
                 .select("provider, api_key_encrypted, base_url, selected_model")

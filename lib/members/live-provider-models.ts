@@ -23,7 +23,7 @@ export const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models";
 export const ANTHROPIC_API_VERSION = "2026-10-21";
 
 export const ORAYA_NO_MODEL_LIST =
-    "Oraya does not publish a model list. The key can be saved after it is checked, but there is no model to select. No model ids were added.";
+    "Oraya does not publish a model list. Validate checks the key and stores it. There is no model to select. No model ids were added.";
 
 const OPENAI_MODELS_URL = "https://api.openai.com/v1/models";
 const GOOGLE_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
