@@ -1140,6 +1140,14 @@
             });
         }
 
+        if (scroller && typeof ResizeObserver !== "undefined") {
+            var frame = root.getElementById("ow-window") || root.querySelector(".ow-inline");
+            if (frame) {
+                var observer = new ResizeObserver(function () { self.fitScroll(); });
+                observer.observe(frame);
+            }
+        }
+
         // Send button
         var send = root.getElementById("ow-send");
         if (send) {
@@ -1364,6 +1372,21 @@
         }
     };
 
+    OrayaWidget.prototype.fitScroll = function () {
+        var root = this.shadow;
+        if (!root) return;
+        var frame = root.getElementById("ow-window") || root.querySelector(".ow-inline");
+        var scroller = root.getElementById("ow-scroll");
+        if (!frame || !scroller) return;
+        var used = 0;
+        for (var i = 0; i < frame.children.length; i++) {
+            if (frame.children[i] === scroller) continue;
+            used += frame.children[i].offsetHeight;
+        }
+        var available = frame.clientHeight - used;
+        if (available > 0) scroller.style.height = available + "px";
+    };
+
     OrayaWidget.prototype.toggle = function (forceState) {
         this.isOpen = typeof forceState === "boolean" ? forceState : !this.isOpen;
 
@@ -1373,8 +1396,10 @@
         if (win) {
             if (this.isOpen) {
                 win.classList.add("ow-visible");
+                var self = this;
+                requestAnimationFrame(function () { self.fitScroll(); });
                 var input = this.shadow.getElementById("ow-input");
-                if (input) setTimeout(function () { input.focus(); }, 300);
+                if (input) setTimeout(function () { input.focus(); self.fitScroll(); }, 300);
             } else {
                 win.classList.remove("ow-visible");
             }
@@ -1553,6 +1578,7 @@
     OrayaWidget.prototype.scrollToBottom = function (force) {
         var container = this.shadow.getElementById("ow-scroll");
         if (!container) return;
+        this.fitScroll();
         var fromEnd = container.scrollHeight - container.scrollTop - container.clientHeight;
         if (!force && this._stickToBottom === false && fromEnd > 1) return;
         container.scrollTop = container.scrollHeight;

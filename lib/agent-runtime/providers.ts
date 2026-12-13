@@ -53,8 +53,16 @@ export interface BuildUpstreamOpts {
  * Builds the upstream HTTP request for a given provider. Mirrors the exact
  * per-provider shaping the routes used prior to extraction.
  */
+function providerMessages(messages: ChatMessage[]): ChatMessage[] {
+    return messages.map((message) => ({
+        role: message.role,
+        content: typeof message.content === "string" ? message.content : "",
+    }));
+}
+
 export function buildUpstreamRequest(opts: BuildUpstreamOpts): UpstreamRequest {
-    const { provider, apiKey, model, messages, temperature, maxTokens, stream, baseUrl, endpointUrl } = opts;
+    const { provider, apiKey, model, temperature, maxTokens, stream, baseUrl, endpointUrl } = opts;
+    const messages = providerMessages(opts.messages);
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     let url: string;
     let body: any;
@@ -66,7 +74,7 @@ export function buildUpstreamRequest(opts: BuildUpstreamOpts): UpstreamRequest {
             headers["anthropic-version"] = ANTHROPIC_API_VERSION;
             body = {
                 model,
-                messages: messages.filter((m) => m.role !== "system"),
+                messages: messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content })),
                 system: messages.find((m) => m.role === "system")?.content || "",
                 max_tokens: maxTokens,
                 ...(stream ? { stream: true } : {}),

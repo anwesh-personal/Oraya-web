@@ -213,13 +213,15 @@ describe("widget uses the saved model", () => {
             provider: plan.candidates[0].provider,
             apiKey: FIXTURE_KEY,
             model: plan.model,
-            messages: [{ role: "user", content: "hi" }],
+            messages: [{ role: "user", content: "hi", ts: 1 }],
             temperature: plan.temperature,
             maxTokens: plan.maxTokens,
             stream: false,
         });
         assert.equal(req.body.model, "fixture-model-b");
         assert.equal(req.body.temperature, undefined);
+        assert.deepEqual(req.body.messages, [{ role: "user", content: "hi" }]);
+        assert.equal(JSON.stringify(req.body).includes("\"ts\""), false);
         assert.equal(req.url, "https://api.anthropic.com/v1/messages");
         assert.equal(req.headers["anthropic-version"], ANTHROPIC_API_VERSION);
         const parsed = parseBlockingResponse("anthropic", {
