@@ -9,20 +9,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import {
-    getCompiledCorePrompt,
-    composeAgentPrompt,
-    getSyncedBrainRuntimeConfig,
     resolveInferencePlan,
     openInferenceStream,
     InferenceError,
     parseStreamChunk,
     resolveWidgetGateway,
-    retrieveContext,
+    prepareEmbedTurn,
+    TemplateMissingError,
     resolveIdentity,
     recallMemory,
     writeMemory,
     emitLineage,
-    type RagResult,
     type ResolvedIdentity,
 } from "@/lib/agent-runtime";
 
@@ -143,7 +140,6 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: "Session error" }, { status: 500, headers: cors });
         }
 
-        const agent = widget.agent_templates;
         const history: any[] = session.messages || [];
         const userMessage = message.trim();
 
@@ -163,15 +159,6 @@ export async function POST(request: NextRequest) {
         // ── config; NO global env, NO hardcoded host/key/model). Null → OFF.   ──
         const gateway = await resolveWidgetGateway({ supabase, widget });
 
-        // ── Web RAG v2 retrieval + memory recall ──
-        const rag: RagResult = await retrieveContext({
-            supabase,
-            gateway,
-            userId: widget.user_id,
-            deploymentId: widget.id,
-            query: userMessage,
-        });
-
         let memoryContext: string | null = null;
         if (identity) {
             const recalled = await recallMemory({
@@ -185,26 +172,24 @@ export async function POST(request: NextRequest) {
             memoryContext = recalled.context;
         }
 
-        // ── Compiled prompt + composition ──
-        const compiledCorePrompt = await getCompiledCorePrompt({
-            supabase,
-            userId: widget.user_id,
-            templateId: widget.template_id,
-            fallbackCorePrompt: agent?.core_prompt || "",
-        });
-        const syncedBrain = await getSyncedBrainRuntimeConfig({
-            supabase, userId: widget.user_id, agentId: widget.config?.synced_agent_id,
-        });
-
-        const { messages: msgs } = composeAgentPrompt({
-            widget,
-            compiledCorePrompt,
-            history,
-            userMessage,
-            rag,
-            memoryContext,
-            syncedBrain,
-        });
+        let prepared;
+        try {
+            prepared = await prepareEmbedTurn({
+                supabase,
+                widget,
+                history,
+                userMessage,
+                memoryContext,
+                gateway,
+            });
+        } catch (err: any) {
+            if (err instanceof TemplateMissingError) {
+                return NextResponse.json({ error: err.message }, { status: 409, headers: cors });
+            }
+            const message = err instanceof Error ? err.message : "Embed prompt failed";
+            return NextResponse.json({ error: message }, { status: 503, headers: cors });
+        }
+        const { messages: msgs, rag } = prepared;
 
         // ── Resolve + open the streaming upstream ──
         let plan;

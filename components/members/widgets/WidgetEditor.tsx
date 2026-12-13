@@ -6,9 +6,10 @@ import {
     ArrowLeft, Save, Loader2, Settings, Palette, Cpu, BookOpen,
     Layers, ShieldCheck, MessageSquare, Sparkles, Plus, Trash2,
     ChevronDown, ChevronUp, GripVertical, AlertTriangle, Check,
-    Upload, Globe, FileText, Image, Eye, Database, Brain,
+    Upload, FileText, Image, Eye, Database, Brain,
     Copy, Download, ArrowRight, Tag, X,
 } from "lucide-react";
+import { DeploymentKnowledge } from "./DeploymentKnowledge";
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -1499,56 +1500,12 @@ export function WidgetEditor({ widget, providers, templateData }: WidgetEditorPr
                         </div>
                     )}
 
-                    {/* ═══════ Knowledge (read-only from template) ═══════ */}
                     {activeTab === "knowledge" && (
-                        <div className="space-y-4">
-                            <div>
-                                <h2 className="text-lg font-bold text-[var(--surface-900)]">Knowledge Bases</h2>
-                                <p className="text-xs text-[var(--surface-500)]">
-                                    Inherited from the agent template. Contact your admin to modify.
-                                </p>
-                            </div>
-
-                            {templateKnowledge.length === 0 ? (
-                                <div className="p-8 rounded-xl border border-dashed text-center" style={{ borderColor: "var(--surface-300)" }}>
-                                    <Database className="w-8 h-8 mx-auto mb-2 opacity-40" style={{ color: "var(--primary)" }} />
-                                    <p className="text-sm font-semibold text-[var(--surface-700)] mb-1">No knowledge bases configured</p>
-                                    <p className="text-xs text-[var(--surface-500)]">The selected agent template has no knowledge bases attached.</p>
-                                </div>
-                            ) : (
-                                <div className="space-y-3">
-                                    {templateKnowledge.map((kb: any) => (
-                                        <div key={kb.id} className="p-4 rounded-xl border"
-                                            style={{ background: "color-mix(in srgb, var(--primary) 2%, var(--surface-50))", borderColor: "var(--surface-200)" }}>
-                                            <div className="flex items-center gap-2 mb-2">
-                                                {kb.kb_type === "document" && <FileText className="w-4 h-4 text-blue-400" />}
-                                                {kb.kb_type === "url" && <Globe className="w-4 h-4 text-green-400" />}
-                                                {kb.kb_type === "manual" && <BookOpen className="w-4 h-4 text-purple-400" />}
-                                                {kb.kb_type === "structured" && <Database className="w-4 h-4 text-amber-400" />}
-                                                <span className="text-sm font-bold text-[var(--surface-900)]">{kb.name}</span>
-                                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase"
-                                                    style={{ background: "color-mix(in srgb, var(--primary) 10%, transparent)", color: "var(--primary)" }}>
-                                                    {kb.kb_type}
-                                                </span>
-                                                <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold ml-auto"
-                                                    style={{
-                                                        background: kb.indexing_status === "indexed" ? "color-mix(in srgb, #22c55e 10%, transparent)" : "color-mix(in srgb, #f59e0b 10%, transparent)",
-                                                        color: kb.indexing_status === "indexed" ? "#22c55e" : "#f59e0b",
-                                                    }}>
-                                                    {kb.indexing_status}
-                                                </span>
-                                            </div>
-                                            {kb.description && <p className="text-xs text-[var(--surface-500)] mb-2">{kb.description}</p>}
-                                            <div className="flex gap-4 text-[10px] text-[var(--surface-400)]">
-                                                <span>{kb.total_chunks} chunks</span>
-                                                <span>Strategy: {kb.retrieval_strategy}</span>
-                                                <span>Model: {kb.embedding_model}</span>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
+                        <DeploymentKnowledge
+                            deploymentId={widget.id}
+                            templateKnowledge={templateKnowledge}
+                            templateMemories={templateMemories}
+                        />
                     )}
 
                     {/* ═══════ Factory Memory (read-only from template) ═══════ */}

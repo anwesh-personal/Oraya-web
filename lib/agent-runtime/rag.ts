@@ -26,20 +26,27 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { RagResult, RetrievedChunk, Citation } from "./types";
 import { embedText, embedTexts, toVectorLiteral, EMBEDDING_DIM } from "./embeddings";
 import type { GatewayConfig } from "./gateway";
+import { contentChecksum } from "./source-text";
 import { logger } from "../logger";
 
 // ─── Chunking ────────────────────────────────────────────────────────────────
 
-const CHUNK_TARGET_CHARS = 1000;
-const CHUNK_OVERLAP_CHARS = 150;
-const MAX_CHUNKS_PER_SOURCE = 500; // guardrail against runaway ingestion
+export interface ChunkSettings {
+    chunkSize: number;
+    chunkOverlap: number;
+}
 
 /**
- * Paragraph-aware character chunker with overlap. Splits on blank lines first,
- * packs paragraphs up to the target size, and hard-splits any oversized
- * paragraph. Deterministic and dependency-free.
+ * Paragraph-aware character chunker. Size and overlap come from the installed
+ * template's knowledge settings. Missing or impossible settings throw.
  */
-export function chunkText(text: string): string[] {
+export function chunkText(text: string, settings: ChunkSettings): string[] {
+    const size = settings.chunkSize;
+    const overlap = settings.chunkOverlap;
+    if (!Number.isInteger(size) || size < 1 || !Number.isInteger(overlap) || overlap < 0 || overlap >= size) {
+        throw new Error("Chunk settings are missing");
+    }
+
     const clean = text.replace(/\r\n/g, "\n").trim();
     if (!clean) return [];
 
@@ -54,27 +61,33 @@ export function chunkText(text: string): string[] {
     };
 
     for (const para of paragraphs) {
-        if (para.length > CHUNK_TARGET_CHARS) {
+        if (para.length > size) {
             flush();
-            // Hard-split the oversized paragraph with overlap.
             let start = 0;
             while (start < para.length) {
-                const end = Math.min(start + CHUNK_TARGET_CHARS, para.length);
-                chunks.push(para.slice(start, end).trim());
+                const end = Math.min(start + size, para.length);
+                const piece = para.slice(start, end).trim();
+                if (piece) chunks.push(piece);
                 if (end >= para.length) break;
-                start = end - CHUNK_OVERLAP_CHARS;
-                if (start < 0) start = 0;
+                const next = end - overlap;
+                start = next > start ? next : end;
             }
             continue;
         }
-        if (buf.length + para.length + 2 > CHUNK_TARGET_CHARS) {
+        if (buf.length + para.length + 2 > size) {
             flush();
         }
         buf += (buf ? "\n\n" : "") + para;
     }
     flush();
 
-    return chunks.slice(0, MAX_CHUNKS_PER_SOURCE);
+    return chunks;
+}
+
+export const EMBEDDING_MODEL_MISSING = "The embedding model is missing";
+
+export function isRetrievableSourceStatus(status: string | null | undefined): boolean {
+    return status === "ready" || status === "indexed";
 }
 
 // ─── Ingestion ─────────────────────────────────────────────────────────────
@@ -87,6 +100,7 @@ export interface IngestInput {
     gateway: GatewayConfig | null;
     userId: string;
     deploymentId?: string | null;
+    sourceId?: string | null;
     sourceType: KbSourceType;
     title: string;
     content: string;
@@ -94,78 +108,135 @@ export interface IngestInput {
     filePath?: string | null;
     mimeType?: string | null;
     metadata?: Record<string, any>;
+    chunkSize?: number | null;
+    chunkOverlap?: number | null;
+    /** Set when the installed template did not yield one retrieval setting. */
+    settingsError?: string | null;
+    embedBatch?: (texts: string[], gateway: GatewayConfig) => Promise<number[][]>;
 }
 
 export interface IngestResult {
     sourceId: string;
     chunkCount: number;
-    status: "indexed" | "degraded";
+    status: "ready" | "failed" | "blocked";
     error?: string;
 }
 
+async function saveSource(
+    supabase: SupabaseClient,
+    sourceId: string | null | undefined,
+    row: Record<string, unknown>,
+): Promise<string> {
+    if (sourceId) {
+        const { error } = await supabase.from("kb_sources").update(row).eq("id", sourceId);
+        if (error) throw new Error(`Failed to update kb_source: ${error.message}`);
+        await supabase.from("kb_chunks").delete().eq("source_id", sourceId);
+        return sourceId;
+    }
+    const { data, error } = await supabase.from("kb_sources").insert(row).select("id").single();
+    if (error || !data) throw new Error(`Failed to create kb_source: ${error?.message || "unknown"}`);
+    return data.id as string;
+}
+
 /**
- * Ingests a KB source: creates kb_sources, chunks + embeds the content, writes
- * kb_chunks, and finalizes the source lifecycle. Fail-loud on embedder failure
- * (marks the source 'degraded' with the verbatim error and rethrows).
+ * Ingests one deployment source into kb_sources and kb_chunks.
+ * No embedding model, or no template chunk settings: status blocked, no provider call.
+ * Embedder failure: status failed, chunks removed, error stored on the row.
  */
 export async function ingestKbSource(input: IngestInput): Promise<IngestResult> {
-    const { supabase, gateway, userId, deploymentId, sourceType, title, content, sourceUrl, filePath, mimeType, metadata } = input;
+    const {
+        supabase, gateway, userId, deploymentId, sourceId, sourceType, title, content,
+        sourceUrl, filePath, mimeType, metadata, chunkSize, chunkOverlap, settingsError, embedBatch,
+    } = input;
+
+    const base = {
+        user_id: userId,
+        deployment_id: deploymentId ?? null,
+        source_type: sourceType,
+        title,
+        source_url: sourceUrl ?? null,
+        file_path: filePath ?? null,
+        mime_type: mimeType ?? null,
+        checksum: contentChecksum(content),
+        embedding_dim: EMBEDDING_DIM,
+        metadata: metadata ?? {},
+        is_active: true,
+    };
 
     if (!gateway) {
-        throw new Error(
-            "Cannot ingest: embedder not configured for this widget. Configure the widget's " +
-            "provider (base URL + key) and an explicit embedding model to enable ingestion.",
-        );
+        const id = await saveSource(supabase, sourceId, {
+            ...base,
+            embedding_model: null,
+            indexing_status: "blocked",
+            indexing_error: EMBEDDING_MODEL_MISSING,
+            total_chunks: 0,
+        });
+        return { sourceId: id, chunkCount: 0, status: "blocked", error: EMBEDDING_MODEL_MISSING };
     }
 
-    const gw = gateway;
-    const chunks = chunkText(content);
-    if (chunks.length === 0) {
-        throw new Error("Cannot ingest: content produced zero chunks.");
+    const settingsMessage = settingsError
+        || (!Number.isInteger(chunkSize) || !Number.isInteger(chunkOverlap) ? "Installed template has no chunk settings" : null);
+    if (settingsMessage) {
+        const id = await saveSource(supabase, sourceId, {
+            ...base,
+            embedding_model: gateway.embeddingModel,
+            indexing_status: "blocked",
+            indexing_error: settingsMessage,
+            total_chunks: 0,
+        });
+        return { sourceId: id, chunkCount: 0, status: "blocked", error: settingsMessage };
     }
 
-    // Create the source row in 'indexing' state.
-    const { data: source, error: srcErr } = await supabase
-        .from("kb_sources")
-        .insert({
-            user_id: userId,
-            deployment_id: deploymentId ?? null,
-            source_type: sourceType,
-            title,
-            source_url: sourceUrl ?? null,
-            file_path: filePath ?? null,
-            mime_type: mimeType ?? null,
-            embedding_model: gw.embeddingModel,
-            embedding_dim: EMBEDDING_DIM,
-            indexing_status: "indexing",
-            metadata: metadata ?? {},
-        })
-        .select("id")
-        .single();
-
-    if (srcErr || !source) {
-        throw new Error(`Failed to create kb_source: ${srcErr?.message || "unknown"}`);
-    }
-
-    const sourceId = source.id as string;
-
+    let chunks: string[];
     try {
-        // Embed in sub-batches to bound request size.
+        chunks = chunkText(content, { chunkSize: chunkSize as number, chunkOverlap: chunkOverlap as number });
+    } catch (err: any) {
+        const message = err?.message || "Chunk settings are missing";
+        const id = await saveSource(supabase, sourceId, {
+            ...base,
+            embedding_model: gateway.embeddingModel,
+            indexing_status: "blocked",
+            indexing_error: message,
+            total_chunks: 0,
+        });
+        return { sourceId: id, chunkCount: 0, status: "blocked", error: message };
+    }
+
+    if (chunks.length === 0) {
+        const id = await saveSource(supabase, sourceId, {
+            ...base,
+            embedding_model: gateway.embeddingModel,
+            indexing_status: "failed",
+            indexing_error: "Content produced zero chunks",
+            total_chunks: 0,
+        });
+        return { sourceId: id, chunkCount: 0, status: "failed", error: "Content produced zero chunks" };
+    }
+
+    const id = await saveSource(supabase, sourceId, {
+        ...base,
+        embedding_model: gateway.embeddingModel,
+        indexing_status: "indexing",
+        indexing_error: null,
+        total_chunks: 0,
+    });
+
+    const embed = embedBatch ?? embedTexts;
+    try {
         const BATCH = 32;
         const embeddings: number[][] = [];
         for (let i = 0; i < chunks.length; i += BATCH) {
             const batch = chunks.slice(i, i + BATCH);
-            const vecs = await embedTexts(batch, gw);
-            embeddings.push(...vecs);
+            embeddings.push(...await embed(batch, gateway));
         }
 
-        const rows = chunks.map((content, i) => ({
-            source_id: sourceId,
+        const rows = chunks.map((chunk, i) => ({
+            source_id: id,
             user_id: userId,
             deployment_id: deploymentId ?? null,
             chunk_index: i,
-            content,
-            token_count: Math.ceil(content.length / 4),
+            content: chunk,
+            token_count: Math.ceil(chunk.length / 4),
             embedding: toVectorLiteral(embeddings[i]),
             source_title: title,
             source_url: sourceUrl ?? null,
@@ -174,26 +245,24 @@ export async function ingestKbSource(input: IngestInput): Promise<IngestResult> 
         const { error: chunkErr } = await supabase.from("kb_chunks").insert(rows);
         if (chunkErr) throw new Error(`Failed to insert kb_chunks: ${chunkErr.message}`);
 
-        await supabase
-            .from("kb_sources")
-            .update({
-                indexing_status: "indexed",
-                total_chunks: chunks.length,
-                last_indexed_at: new Date().toISOString(),
-                indexing_error: null,
-            })
-            .eq("id", sourceId);
+        await supabase.from("kb_sources").update({
+            indexing_status: "ready",
+            total_chunks: chunks.length,
+            last_indexed_at: new Date().toISOString(),
+            indexing_error: null,
+        }).eq("id", id);
 
-        return { sourceId, chunkCount: chunks.length, status: "indexed" };
+        return { sourceId: id, chunkCount: chunks.length, status: "ready" };
     } catch (err: any) {
         const message = err?.message || "ingestion failed";
-        // Honest degraded state — never leave a half-indexed source looking healthy.
-        await supabase
-            .from("kb_sources")
-            .update({ indexing_status: "degraded", indexing_error: message })
-            .eq("id", sourceId);
-        logger.error("[rag] ingestion degraded", err, { sourceId, deploymentId });
-        throw err;
+        await supabase.from("kb_chunks").delete().eq("source_id", id);
+        await supabase.from("kb_sources").update({
+            indexing_status: "failed",
+            indexing_error: message,
+            total_chunks: 0,
+        }).eq("id", id);
+        logger.error("[rag] ingestion failed", err, { sourceId: id, deploymentId });
+        return { sourceId: id, chunkCount: 0, status: "failed", error: message };
     }
 }
 
@@ -206,13 +275,9 @@ export interface RetrieveInput {
     userId: string;
     deploymentId: string;
     query: string;
-    topK?: number;
-    /**
-     * Portable synced-agent id. When the widget is bound to a synced agent brain,
-     * this makes the SAME hybrid retrieval also see the agent's synced KB chunks
-     * (kb_chunks.agent_id) — no second, divergent retrieval path.
-     */
-    agentId?: string | null;
+    topK?: number | null;
+    /** Test seam. Production uses the widget gateway embedder. */
+    embedQuery?: (query: string, gateway: GatewayConfig) => Promise<number[]>;
 }
 
 const OFF: RagResult = { status: "off", chunks: [], citations: [] };
@@ -223,35 +288,44 @@ const OFF: RagResult = { status: "off", chunks: [], citations: [] };
  * break the chat turn).
  */
 export async function retrieveContext(input: RetrieveInput): Promise<RagResult> {
-    const { supabase, gateway, userId, deploymentId, query, topK = 5, agentId = null } = input;
+    const { supabase, gateway, userId, deploymentId, query, topK, embedQuery } = input;
 
     if (!gateway) return OFF;
 
-    // Existence pre-check: is there any indexed KB for this deployment (or, for a
-    // synced widget, the bound agent brain)? Also gracefully treats a missing
-    // table (RAG not migrated live) as 'off'.
+    let readyIds: string[] = [];
     try {
-        let q = supabase
+        const { data, error } = await supabase
             .from("kb_sources")
-            .select("id", { count: "exact", head: true })
+            .select("id, indexing_status, is_active, deployment_id")
             .eq("user_id", userId)
+            .eq("deployment_id", deploymentId)
             .eq("is_active", true)
-            .eq("indexing_status", "indexed");
-        q = agentId
-            ? q.or(`deployment_id.eq.${deploymentId},agent_id.eq.${agentId}`)
-            : q.eq("deployment_id", deploymentId);
-        const { count, error } = await q;
-        if (error || !count || count === 0) return OFF;
-    } catch {
-        return OFF;
+            .in("indexing_status", ["ready", "indexed"]);
+        if (error) {
+            return { status: "degraded", chunks: [], citations: [], error: error.message };
+        }
+        readyIds = (data || [])
+            .filter((row: any) => row.deployment_id === deploymentId && row.is_active !== false && isRetrievableSourceStatus(row.indexing_status))
+            .map((row: any) => row.id);
+        if (readyIds.length === 0) return OFF;
+    } catch (err: any) {
+        return { status: "degraded", chunks: [], citations: [], error: err?.message || "knowledge read failed" };
     }
 
-    // KB exists → from here, any failure is an HONEST 'degraded' (not silent).
+    if (!Number.isInteger(topK) || (topK as number) < 1) {
+        return {
+            status: "degraded",
+            chunks: [],
+            citations: [],
+            error: "Retrieval count is not configured on the installed template",
+        };
+    }
+
     let queryEmbedding: number[];
     try {
-        queryEmbedding = await embedText(query, gateway);
+        queryEmbedding = await (embedQuery ?? embedText)(query, gateway);
     } catch (err: any) {
-        logger.warn("[rag] query embed failed — degrading", { deploymentId, error: err?.message });
+        logger.warn("[rag] query embed failed", { deploymentId, error: err?.message });
         return { status: "degraded", chunks: [], citations: [], error: err?.message || "embed failed" };
     }
 
@@ -262,14 +336,15 @@ export async function retrieveContext(input: RetrieveInput): Promise<RagResult> 
             p_query_embedding: toVectorLiteral(queryEmbedding),
             p_query_text: query,
             p_match_count: topK,
-            p_agent_id: agentId,
+            p_agent_id: null,
         });
         if (error) {
-            logger.warn("[rag] match_kb_chunks failed — degrading", { deploymentId, error: error.message });
+            logger.warn("[rag] match_kb_chunks failed", { deploymentId, error: error.message });
             return { status: "degraded", chunks: [], citations: [], error: error.message };
         }
 
-        const rows = (data as any[]) || [];
+        const ready = new Set(readyIds);
+        const rows = ((data as any[]) || []).filter((row) => ready.has(row.source_id));
         if (rows.length === 0) return { status: "empty", chunks: [], citations: [] };
 
         const chunks: RetrievedChunk[] = rows.map((r) => ({
@@ -292,7 +367,7 @@ export async function retrieveContext(input: RetrieveInput): Promise<RagResult> 
 
         return { status: "grounded", chunks, citations };
     } catch (err: any) {
-        logger.warn("[rag] retrieval exception — degrading", { deploymentId, error: err?.message });
+        logger.warn("[rag] retrieval exception", { deploymentId, error: err?.message });
         return { status: "degraded", chunks: [], citations: [], error: err?.message || "retrieval failed" };
     }
 }

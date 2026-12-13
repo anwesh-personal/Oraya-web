@@ -77,17 +77,51 @@ export async function getCompiledCorePrompt(params: {
     }
 }
 
+export interface TemplateFacultyInstall {
+    corePrompt: string;
+    memories: Array<{ category: string; content: string }>;
+    promptStack: Array<{ content: string; priority: number; is_active?: boolean }>;
+    rules: Array<{ content: string; severity?: string; is_active?: boolean; rule?: string }>;
+    training: Array<{ user_input: string; expected_output: string; is_active?: boolean }>;
+    manualKnowledge: Array<{ name: string; content: string; is_active?: boolean }>;
+}
+
+export interface DeploymentAnswerPair {
+    question: string;
+    answer: string;
+    status?: string;
+}
+
 export interface ComposeInput {
     widget: any;
-    /** Compiled base prompt (from getCompiledCorePrompt); replaces bare core_prompt. */
+    /** Compiled base prompt. When templateInstall is set, its core prompt is the base. */
     compiledCorePrompt: string;
     history: ChatMessage[];
     userMessage: string;
     /** Grounded RAG result for this turn (optional). */
     rag?: RagResult | null;
-    /** Recalled memory rendered as a prompt block (optional). */
+    /** Recalled visitor memory rendered as a prompt block (optional). */
     memoryContext?: string | null;
+    /** Live template faculties for this URL install. */
+    templateInstall?: TemplateFacultyInstall | null;
+    /** Approved answers for this deployment only. Pending pairs are ignored. */
+    approvedQa?: DeploymentAnswerPair[] | null;
+    /**
+     * Desktop brain sync. Ignored. A URL install does not merge post-install
+     * desktop memories, prompt rows, or training exchanges.
+     */
     syncedBrain?: SyncedBrainRuntimeConfig | null;
+}
+
+function norm(value: string): string {
+    return value.replace(/\s+/g, " ").trim();
+}
+
+function takeNew(seen: Set<string>, text: string): string | null {
+    const key = norm(text);
+    if (!key || seen.has(key)) return null;
+    seen.add(key);
+    return text.trim();
 }
 
 export interface ComposeResult {
@@ -100,15 +134,24 @@ export interface ComposeResult {
  * one inference. Pure: no I/O. Mirrors the legacy layering exactly.
  */
 export function composeAgentPrompt(input: ComposeInput): ComposeResult {
-    const { widget, compiledCorePrompt, history, userMessage, rag, memoryContext, syncedBrain } = input;
+    const { widget, compiledCorePrompt, history, userMessage, rag, memoryContext, templateInstall, approvedQa } = input;
     const cfg: Record<string, any> = widget.config || {};
+    const seen = new Set<string>();
 
-    // Base: config override → widget override → COMPILED template → empty.
-    let systemPrompt =
-        cfg.core_prompt_override ||
-        widget.system_prompt_override ||
-        compiledCorePrompt ||
-        "";
+    const templateCore = templateInstall?.corePrompt?.trim() || "";
+    let systemPrompt = templateInstall
+        ? templateCore
+        : (cfg.core_prompt_override || widget.system_prompt_override || compiledCorePrompt || "");
+    if (systemPrompt.trim()) seen.add(norm(systemPrompt));
+
+    if (templateInstall) {
+        const extras = [cfg.core_prompt_override, widget.system_prompt_override];
+        for (const extra of extras) {
+            if (typeof extra !== "string") continue;
+            const fresh = takeNew(seen, extra);
+            if (fresh) systemPrompt += "\n\n" + fresh;
+        }
+    }
 
     // Personality override (config JSONB)
     if (cfg.personality_override) {
@@ -131,45 +174,59 @@ export function composeAgentPrompt(input: ComposeInput): ComposeResult {
         if (parts.length) systemPrompt += "\n\n--- Tone Settings ---\n" + parts.join("\n");
     }
 
-    // Prompt stack — config JSONB preferred, dedicated column fallback
-    const promptStack = syncedBrain?.promptStack?.length ? syncedBrain.promptStack
-        : (cfg.prompt_stack?.length > 0 ? cfg.prompt_stack : widget.prompt_stack);
-    if (promptStack?.length > 0) {
-        const stackText = promptStack
-            .filter((p: any) => p.is_active !== false)
-            .sort((a: any, b: any) => (a.priority || 0) - (b.priority || 0))
-            .map((p: any) => p.content)
-            .join("\n\n");
-        if (stackText) systemPrompt += "\n\n" + stackText;
+    const templateStack = (templateInstall?.promptStack || [])
+        .filter((item) => item.is_active !== false)
+        .slice()
+        .sort((a, b) => (a.priority || 0) - (b.priority || 0));
+    const widgetStack = (cfg.prompt_stack?.length > 0 ? cfg.prompt_stack : widget.prompt_stack) || [];
+    const stackParts: string[] = [];
+    for (const item of [
+        ...templateStack,
+        ...[...widgetStack]
+            .filter((item: any) => item.is_active !== false)
+            .sort((a: any, b: any) => (a.priority || 0) - (b.priority || 0)),
+    ]) {
+        const fresh = takeNew(seen, item.content || "");
+        if (fresh) stackParts.push(fresh);
+    }
+    if (stackParts.length) systemPrompt += "\n\n" + stackParts.join("\n\n");
+
+    const knowledgeParts: string[] = [];
+    const templateManual = (templateInstall?.manualKnowledge || []).filter((item) => item.is_active !== false);
+    const widgetKnowledge = Array.isArray(widget.knowledge_base) ? widget.knowledge_base : [];
+    for (const item of [
+        ...templateManual.map((item) => ({ name: item.name, content: item.content })),
+        ...widgetKnowledge
+            .filter((item: any) => item.is_active !== false)
+            .map((item: any) => ({ name: item.name, content: item.content })),
+    ]) {
+        const fresh = takeNew(seen, item.content || "");
+        if (fresh) knowledgeParts.push(`## ${item.name || "Knowledge"}\n${fresh}`);
+    }
+    if (knowledgeParts.length) systemPrompt += "\n\n--- Knowledge Base ---\n" + knowledgeParts.join("\n\n");
+
+    if (typeof cfg.raw_context === "string" && cfg.raw_context.trim()) {
+        const fresh = takeNew(seen, cfg.raw_context);
+        if (fresh) systemPrompt += "\n\n--- Additional Context ---\n" + fresh;
     }
 
-    // Legacy inline knowledge base (JSONB on the widget — distinct from RAG)
-    if (widget.knowledge_base?.length > 0) {
-        const kbText = widget.knowledge_base
-            .filter((k: any) => k.is_active !== false)
-            .map((k: any) => `## ${k.name}\n${k.content}`)
-            .join("\n\n");
-        if (kbText) systemPrompt += "\n\n--- Knowledge Base ---\n" + kbText;
+    const templateRules = (templateInstall?.rules || []).filter((rule) => rule.is_active !== false);
+    const widgetRules = (cfg.rules?.length > 0 ? cfg.rules : widget.rules) || [];
+    const ruleLines: string[] = [];
+    for (const rule of [...templateRules, ...widgetRules.filter((rule: any) => rule.is_active !== false)]) {
+        const fresh = takeNew(seen, rule.content || rule.rule || "");
+        if (!fresh) continue;
+        ruleLines.push(`- [${rule.severity || "standard"}] ${fresh}`);
     }
+    if (ruleLines.length) systemPrompt += "\n\n--- Behavioral Rules ---\n" + ruleLines.join("\n");
 
-    // Raw context (config JSONB)
-    if (cfg.raw_context) {
-        systemPrompt += "\n\n--- Additional Context ---\n" + cfg.raw_context;
+    const memoryLines: string[] = [];
+    for (const memory of templateInstall?.memories || []) {
+        if (memory.category !== "knowledge" && memory.category !== "skill") continue;
+        const fresh = takeNew(seen, memory.content || "");
+        if (fresh) memoryLines.push(`[${memory.category}] ${fresh}`);
     }
-
-    // Behavioral rules — config JSONB preferred, dedicated column fallback
-    const rulesList = cfg.rules?.length > 0 ? cfg.rules : widget.rules;
-    if (rulesList?.length > 0) {
-        const rulesText = rulesList
-            .filter((r: any) => r.is_active !== false)
-            .map((r: any) => {
-                const content = r.content || r.rule || "";
-                const severity = r.severity || "standard";
-                return `- [${severity}] ${content}`;
-            })
-            .join("\n");
-        if (rulesText) systemPrompt += "\n\n--- Behavioral Rules ---\n" + rulesText;
-    }
+    if (memoryLines.length) systemPrompt += "\n\n--- Factory memories ---\n" + memoryLines.join("\n");
 
     // ── Recalled memory (appended before RAG so the model treats KB as primary) ──
     if (memoryContext && memoryContext.trim()) {
@@ -191,26 +248,33 @@ export function composeAgentPrompt(input: ComposeInput): ComposeResult {
     // Build messages array
     const messages: ChatMessage[] = [{ role: "system", content: systemPrompt }];
 
-    // Few-shot training examples — config training_qa preferred, column fallback
-    const trainingItems =
-        syncedBrain?.training?.length
-            ? null
-            : cfg.training_qa?.length > 0
-            ? cfg.training_qa.map((qa: any) => ({
-                  user_input: qa.question,
-                  expected_output: qa.answer,
-                  is_active: true,
-              }))
-            : widget.training_data;
-    if (syncedBrain?.training?.length) {
-        for (const exchange of [...syncedBrain.training].sort((a, b) => a.sequence - b.sequence)) {
-            messages.push({ role: exchange.role, content: exchange.content });
-        }
-    } else if (trainingItems?.length > 0) {
-        for (const ex of trainingItems.filter((e: any) => e.is_active !== false)) {
-            messages.push({ role: "user", content: ex.user_input });
-            messages.push({ role: "assistant", content: ex.expected_output });
-        }
+    const pairSeen = new Set<string>();
+    const pushPair = (question: string, answer: string) => {
+        const key = `${norm(question)}\n${norm(answer)}`;
+        if (!norm(question) || !norm(answer) || pairSeen.has(key)) return;
+        pairSeen.add(key);
+        messages.push({ role: "user", content: question.trim() });
+        messages.push({ role: "assistant", content: answer.trim() });
+    };
+
+    for (const example of (templateInstall?.training || []).filter((item) => item.is_active !== false)) {
+        pushPair(example.user_input, example.expected_output);
+    }
+
+    const widgetTraining = cfg.training_qa?.length > 0
+        ? cfg.training_qa.map((qa: any) => ({
+            user_input: qa.question,
+            expected_output: qa.answer,
+            is_active: qa.is_active,
+        }))
+        : (widget.training_data || []);
+    for (const example of widgetTraining.filter((item: any) => item.is_active !== false)) {
+        pushPair(example.user_input || "", example.expected_output || "");
+    }
+
+    for (const pair of approvedQa || []) {
+        if (pair.status && pair.status !== "approved") continue;
+        pushPair(pair.question || "", pair.answer || "");
     }
 
     // Conversation history (capped to max_history turns)
